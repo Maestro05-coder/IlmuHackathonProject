@@ -68,7 +68,7 @@ class ReviewViewModel(
                 currentIndex = 0,
                 keptIds = emptySet(),
                 deletedIds = emptySet(),
-                lastSwipe = null,
+                swipeHistory = emptyList(),
             )
         }
         if (granted) loadAlbums()
@@ -93,7 +93,7 @@ class ReviewViewModel(
                             currentIndex = 0,
                             keptIds = emptySet(),
                             deletedIds = emptySet(),
-                            lastSwipe = null,
+                            swipeHistory = emptyList(),
                             deletionState = DeletionState.IDLE,
                             finished = false,
                         )
@@ -124,7 +124,7 @@ class ReviewViewModel(
                             currentIndex = 0,
                             keptIds = emptySet(),
                             deletedIds = emptySet(),
-                            lastSwipe = null,
+                            swipeHistory = emptyList(),
                             deletionState = DeletionState.IDLE,
                             finished = false,
                         )
@@ -161,7 +161,7 @@ class ReviewViewModel(
                             currentIndex = 0,
                             keptIds = emptySet(),
                             deletedIds = emptySet(),
-                            lastSwipe = null,
+                            swipeHistory = emptyList(),
                         )
                     }
                 }
@@ -179,34 +179,32 @@ class ReviewViewModel(
     private fun onSwipe(direction: SwipeDirection) {
         val state = _uiState.value
         val photo = state.currentPhoto ?: return
+        // WHY no snackbar here: a popup after every left swipe overlays the
+        // Keep/Delete/Apply buttons for ~4s each, blocking them. Undo is a
+        // persistent app-bar action instead (see ReviewScreen).
         _uiState.update {
             it.copy(
                 currentIndex = it.currentIndex + 1,
                 keptIds = if (direction == SwipeDirection.RIGHT) it.keptIds + photo.id else it.keptIds,
                 deletedIds = if (direction == SwipeDirection.LEFT) it.deletedIds + photo.id else it.deletedIds,
-                lastSwipe = SwipeDecision(photo.id, direction),
-            )
-        }
-        if (direction == SwipeDirection.LEFT) {
-            _oneShots.tryEmit(
-                ReviewOneShot.ShowSnackbar(
-                    message = "Marked for deletion",
-                    actionLabel = "Undo",
-                    action = ReviewEvent.UndoLastSwipe,
-                )
+                swipeHistory = it.swipeHistory + SwipeDecision(photo.id, direction),
             )
         }
     }
 
+    /**
+     * Reverts the most recent swipe: steps the deck back and clears that
+     * photo's keep/delete mark. Repeatable — each tap undoes one more swipe
+     * back to the start of the session.
+     */
     private fun undoLastSwipe() {
-        val state = _uiState.value
-        val last = state.lastSwipe ?: return
+        val last = _uiState.value.lastSwipe ?: return
         _uiState.update {
             it.copy(
                 currentIndex = (it.currentIndex - 1).coerceAtLeast(0),
                 keptIds = it.keptIds - last.photoId,
                 deletedIds = it.deletedIds - last.photoId,
-                lastSwipe = null,
+                swipeHistory = it.swipeHistory.dropLast(1),
             )
         }
     }
@@ -275,7 +273,7 @@ class ReviewViewModel(
                 currentIndex = 0,
                 keptIds = emptySet(),
                 deletedIds = emptySet(),
-                lastSwipe = null,
+                swipeHistory = emptyList(),
                 deletionState = DeletionState.IDLE,
                 finished = false,
             )

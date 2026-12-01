@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
@@ -93,7 +92,6 @@ fun PhotoCleanerApp() {
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
         NavHost(
@@ -113,6 +111,7 @@ fun PhotoCleanerApp() {
                     state = uiState,
                     onEvent = viewModel::onEvent,
                     onExit = { navController.popBackStack() },
+                    snackbarHostState = snackbarHostState,
                 )
             }
             composable(Routes.SUMMARY) {

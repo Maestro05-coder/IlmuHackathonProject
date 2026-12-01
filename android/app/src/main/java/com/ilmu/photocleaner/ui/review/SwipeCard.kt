@@ -38,12 +38,16 @@ import java.util.Date
  * The Tinder-style review card. Draggable; a swipe past [SWIPE_FRACTION] of
  * the card width resolves into [onSwiped], otherwise the card springs back.
  * Stateless apart from its own drag animation state.
+ *
+ * [onSwiped] fires synchronously when the drag ends past the threshold —
+ * the fly-off animation is rendered by the outgoing card in ReviewScreen —
+ * so an immediate Undo always reverts THIS swipe, not an earlier one.
  */
 @Composable
 fun SwipeCard(
     photo: Photo,
     modifier: Modifier = Modifier,
-    onSwiped: (SwipeDirection) -> Unit,
+    onSwiped: (SwipeDirection, startX: Float, startY: Float) -> Unit,
 ) {
     var offsetX by remember(photo.id) { mutableFloatStateOf(0f) }
     var offsetY by remember(photo.id) { mutableFloatStateOf(0f) }
@@ -71,18 +75,24 @@ fun SwipeCard(
                 detectDragGestures(
                     onDragEnd = {
                         val threshold = size.width * SWIPE_FRACTION
-                        scope.launch {
-                            // WHY 0.3: past ~a third of the card width the user's
-                            // intent is unambiguous on both small and large screens.
-                            val targetX = when {
-                                offsetX > threshold -> size.width.toFloat()
-                                offsetX < -threshold -> -size.width.toFloat()
-                                else -> 0f
+                        // WHY 0.3: past ~a third of the card width the user's
+                        // intent is unambiguous on both small and large screens.
+                        val direction = when {
+                            offsetX > threshold -> SwipeDirection.RIGHT
+                            offsetX < -threshold -> SwipeDirection.LEFT
+                            else -> null
+                        }
+                        if (direction == null) {
+                            scope.launch {
+                                animate(offsetX, 0f) { value, _ -> offsetX = value }
+                                animate(offsetY, 0f) { value, _ -> offsetY = value }
                             }
-                            animate(offsetX, targetX) { value, _ -> offsetX = value }
-                            animate(offsetY, 0f) { value, _ -> offsetY = value }
-                            if (targetX > 0f) onSwiped(SwipeDirection.RIGHT)
-                            if (targetX < 0f) onSwiped(SwipeDirection.LEFT)
+                        } else {
+                            // WHY: commit at release, not after a fly-off
+                            // animation — otherwise an Undo tapped during the
+                            // animation pops an older swipe and this one
+                            // lands afterwards, re-advancing the deck.
+                            onSwiped(direction, offsetX, offsetY)
                         }
                     },
                 ) { change, dragAmount ->
@@ -95,7 +105,9 @@ fun SwipeCard(
         AsyncImage(
             model = photo.uri,
             contentDescription = description,
-            contentScale = ContentScale.Crop,
+            // WHY Fit: the user must see the WHOLE photo to judge it — Crop
+            // zoomed in and hid the edges. Letterboxing beats uncertainty.
+            contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize(),
         )
         // Bottom scrim so the date stays readable on bright photos.
@@ -140,7 +152,7 @@ fun SwipeCard(
 }
 
 @Composable
-private fun SwipeBadge(
+internal fun SwipeBadge(
     text: String,
     color: Color,
     alpha: Float,
@@ -163,7 +175,7 @@ private fun SwipeBadge(
     )
 }
 
-private val CardShape = RoundedCornerShape(24.dp)
+internal val CardShape = RoundedCornerShape(24.dp)
 private const val SWIPE_FRACTION = 0.3f
 private const val DRAG_REVEAL_DISTANCE = 250f
 private const val ROTATION_DIVISOR = 25f

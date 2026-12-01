@@ -1,8 +1,11 @@
 package com.ilmu.photocleaner.ui.review
 
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
@@ -27,11 +31,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -56,6 +65,7 @@ fun ReviewScreen(
     state: ReviewUiState,
     onEvent: (ReviewEvent) -> Unit,
     onExit: () -> Unit,
+    snackbarHostState: SnackbarHostState,
 ) {
     var showDeleteConfirmation by remember { mutableStateOf(false) }
     val deletionBusy = state.deletionState == DeletionState.IN_PROGRESS ||
@@ -73,6 +83,18 @@ fun ReviewScreen(
                 }
             },
             actions = {
+                // Persistent undo replaces the per-swipe snackbar: always one
+                // tap away, never covers the buttons below, and repeatable —
+                // each tap steps back one more swipe.
+                if (state.canUndo) {
+                    IconButton(onClick = { onEvent(ReviewEvent.UndoLastSwipe) }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Undo,
+                            contentDescription = "Undo last swipe",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
                 Text(
                     text = "${state.keptIds.size} kept · ${state.deletedIds.size} to delete",
                     style = MaterialTheme.typography.labelMedium,
@@ -103,7 +125,7 @@ fun ReviewScreen(
 
                 state.isDeckEmpty -> DeckFinishedPanel(
                     markedForDeletion = state.deletedIds.size,
-                    canUndo = state.lastSwipe != null,
+                    canUndo = state.canUndo,
                     onUndo = { onEvent(ReviewEvent.UndoLastSwipe) },
                     onApply = { showDeleteConfirmation = true },
                     onFinish = { onEvent(ReviewEvent.FinishReview) },
@@ -115,6 +137,11 @@ fun ReviewScreen(
                 )
             }
         }
+
+        // WHY inline instead of the Scaffold host: the Scaffold's snackbar
+        // overlays the bottom of the screen and blocks the buttons below.
+        // Inline, it takes part in layout and can never cover them.
+        SnackbarHost(hostState = snackbarHostState)
 
         DecisionBar(
             canDecide = state.currentPhoto != null,
@@ -220,6 +247,12 @@ private fun DeckFinishedPanel(
 @Composable
 private fun CardStack(state: ReviewUiState, onSwiped: (SwipeDirection) -> Unit) {
     val current = state.currentPhoto ?: return
+    // Clone of the just-swiped card flying off-screen. Kept here (not inside
+    // SwipeCard) so the swipe decision commits synchronously at release while
+    // the animation still plays — an Undo tapped mid-flight then cleanly
+    // restores the swiped photo instead of racing the animation.
+    var outgoing by remember { mutableStateOf<OutgoingSwipe?>(null) }
+
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         // Drawn first = furthest behind.
         state.photos.getOrNull(state.currentIndex + 2)?.let { photo ->
@@ -231,7 +264,77 @@ private fun CardStack(state: ReviewUiState, onSwiped: (SwipeDirection) -> Unit) 
         SwipeCard(
             photo = current,
             modifier = Modifier.fillMaxSize(),
-            onSwiped = onSwiped,
+            onSwiped = { direction, startX, startY ->
+                outgoing = OutgoingSwipe(current, direction, startX, startY)
+                onSwiped(direction)
+            },
+        )
+        // Hide the clone when an Undo already restored its photo as current,
+        // so the card visually "comes back" instead of ghosting away.
+        val flying = outgoing?.takeIf { it.photo.id != current.id }
+        if (flying != null) {
+            OutgoingCard(
+                swipe = flying,
+                onGone = { if (outgoing?.photo?.id == flying.photo.id) outgoing = null },
+            )
+        }
+    }
+}
+
+/** A swipe that was committed and is animating off-screen. */
+private data class OutgoingSwipe(
+    val photo: Photo,
+    val direction: SwipeDirection,
+    val startX: Float,
+    val startY: Float,
+)
+
+@Composable
+private fun OutgoingCard(swipe: OutgoingSwipe, onGone: () -> Unit) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val cardWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+        var progress by remember(swipe.photo.id) { mutableFloatStateOf(0f) }
+        // WHY a short fixed tween: only one outgoing card is tracked, so a
+        // fast, predictable duration keeps rapid consecutive swipes smooth.
+        LaunchedEffect(swipe.photo.id) {
+            animate(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = FLY_OUT_DURATION_MS),
+            ) { value, _ -> progress = value }
+            onGone()
+        }
+        val targetX = if (swipe.direction == SwipeDirection.LEFT) -cardWidthPx else cardWidthPx
+        AsyncImage(
+            model = swipe.photo.uri,
+            // Decorative clone of a card the user already decided on.
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationX = swipe.startX + (targetX - swipe.startX) * progress
+                    translationY = swipe.startY * (1f - progress)
+                    rotationZ = translationX / OUTGOING_ROTATION_DIVISOR
+                    shape = CardShape
+                    clip = true
+                },
+        )
+        SwipeBadge(
+            text = if (swipe.direction == SwipeDirection.LEFT) "DELETE" else "KEEP",
+            color = if (swipe.direction == SwipeDirection.LEFT) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
+            alpha = 1f - progress,
+            rotation = if (swipe.direction == SwipeDirection.LEFT) 12f else -12f,
+            modifier = Modifier
+                .align(
+                    if (swipe.direction == SwipeDirection.LEFT) Alignment.TopStart
+                    else Alignment.TopEnd
+                )
+                .padding(16.dp),
         )
     }
 }
@@ -342,3 +445,7 @@ private fun ApplyBar(
         }
     }
 }
+
+// Matches the rotation feel of an in-progress drag (ROTATION_DIVISOR in SwipeCard).
+private const val OUTGOING_ROTATION_DIVISOR = 25f
+private const val FLY_OUT_DURATION_MS = 250

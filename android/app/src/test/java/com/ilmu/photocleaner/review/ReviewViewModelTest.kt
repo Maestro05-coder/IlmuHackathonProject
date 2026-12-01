@@ -4,6 +4,7 @@ import com.ilmu.photocleaner.data.DeletionResult
 import com.ilmu.photocleaner.data.PhotoRepository
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
+import com.ilmu.photocleaner.domain.SwipeDecision
 import com.ilmu.photocleaner.domain.SwipeDirection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -114,15 +115,16 @@ class ReviewViewModelTest {
     }
 
     @Test
-    fun `swipe left marks deletion and offers undo snackbar`() {
+    fun `swipe left marks deletion and stays undoable without popup`() {
         startSession(null)
         viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.LEFT))
         val state = viewModel.uiState.value
         assertEquals(setOf(1L), state.deletedIds)
         assertTrue(state.keptIds.isEmpty())
-        val snackbar = emittedOneShots.filterIsInstance<ReviewOneShot.ShowSnackbar>().single()
-        assertEquals("Undo", snackbar.actionLabel)
-        assertEquals(ReviewEvent.UndoLastSwipe, snackbar.action)
+        assertEquals(SwipeDecision(1L, SwipeDirection.LEFT), state.lastSwipe)
+        // WHY: a snackbar per delete swipe blocked the Apply button; undo is
+        // now a persistent app-bar action, so swiping must stay popup-free.
+        assertTrue(emittedOneShots.filterIsInstance<ReviewOneShot.ShowSnackbar>().isEmpty())
     }
 
     @Test
@@ -135,6 +137,30 @@ class ReviewViewModelTest {
         assertTrue(state.deletedIds.isEmpty())
         assertEquals(1L, state.currentPhoto?.id)
         assertNull(state.lastSwipe)
+    }
+
+    @Test
+    fun `undo steps back through multiple swipes`() {
+        startSession(null)
+        viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.LEFT))   // photo 1 deleted
+        viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.RIGHT))  // photo 2 kept
+        viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.LEFT))   // photo 3 deleted
+        viewModel.onEvent(ReviewEvent.UndoLastSwipe)
+        viewModel.onEvent(ReviewEvent.UndoLastSwipe)
+        val state = viewModel.uiState.value
+        // Only the first delete survives; both later swipes were undone.
+        assertEquals(1, state.currentIndex)
+        assertEquals(setOf(1L), state.deletedIds)
+        assertTrue(state.keptIds.isEmpty())
+        // Photo 2's swipe was just undone, so it's back on top of the deck.
+        assertEquals(2L, state.currentPhoto?.id)
+        assertTrue(state.canUndo)
+        // The last undo empties the history entirely.
+        viewModel.onEvent(ReviewEvent.UndoLastSwipe)
+        val final = viewModel.uiState.value
+        assertEquals(0, final.currentIndex)
+        assertTrue(final.deletedIds.isEmpty())
+        assertFalse(final.canUndo)
     }
 
     @Test

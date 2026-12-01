@@ -26,8 +26,11 @@ data class ReviewUiState(
     val currentIndex: Int = 0,
     val keptIds: Set<Long> = emptySet(),
     val deletedIds: Set<Long> = emptySet(),
-    /** Most recent swipe, undoable until the next swipe. */
-    val lastSwipe: SwipeDecision? = null,
+    /**
+     * Every swipe decision this session, oldest first. Undo pops the newest
+     * entry, so mistakes can be stepped back one-by-one.
+     */
+    val swipeHistory: List<SwipeDecision> = emptyList(),
     val error: String? = null,
     val deletionState: DeletionState = DeletionState.IDLE,
     val finished: Boolean = false,
@@ -57,4 +60,12 @@ data class ReviewUiState(
 
     val deletionsApplied: Boolean
         get() = deletionState == DeletionState.APPLIED
+
+    /** The newest swipe decision, or null when nothing is undoable. */
+    val lastSwipe: SwipeDecision?
+        get() = swipeHistory.lastOrNull()
+
+    /** True while at least one swipe can be undone. */
+    val canUndo: Boolean
+        get() = swipeHistory.isNotEmpty()
 }
