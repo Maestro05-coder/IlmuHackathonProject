@@ -1,0 +1,4 @@
+# Gradle wrapper: the shell script must keep LF, the batch file CRLF.
+gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary

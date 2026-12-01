@@ -1,0 +1,124 @@
+# Project Rules — AI Photo Deletion & Categorization App
+
+An Android app (Kotlin + Jetpack Compose) that uses AI/ML (Rust core via JNI)
+to detect and categorize photos (people, food, screenshots, etc.) so users can
+review and delete photos faster.
+
+---
+
+## 1. General Practices
+
+- **Read before writing.** Explore existing code, naming conventions, and
+  module structure before adding or changing code.
+- **Small, focused commits.** One logical change per commit; clear imperative
+  messages (e.g., `Add screenshot classifier bridge`).
+- **No placeholder or stub code.** Every function must be complete and
+  functional. Deferred work: `// TODO(description + ticket)` — never bare TODO.
+- **Error handling is mandatory.** Never swallow exceptions; handle or propagate
+  them with context. No bare `catch (e: Exception) { }`.
+- **Tests accompany behavior changes.** New features get unit tests; bug fixes
+  get a regression test that fails without the fix.
+- **Dependencies:** prefer libraries already in the project; new dependencies
+  need justification (size, maintenance, license).
+
+## 2. Project Structure
+
+```
+android/          # Kotlin + Jetpack Compose app (standard Gradle layout)
+rust/             # Rust core: ML inference, image hashing, heuristics
+  bindings/      # JNI / UniFFI generated bindings (never hand-edit)
+docs/             # Architecture decisions (ADRs), model notes
+```
+
+- Keep **business logic out of the UI layer**: Compose screens render state and
+  dispatch events only.
+- Rust is the engine for ML/heavy computation; Kotlin owns Android integration
+  (MediaStore, permissions, navigation, UI state).
+
+## 3. Kotlin / Jetpack Compose
+
+- **Language:** Kotlin official style guide. Prefer `val` over `var`, data
+  classes for state, sealed interfaces for events/results.
+- **Compose:**
+  - Composables are stateless where possible; hoist state via parameter
+    callbacks (`onEvent: (Event) -> Unit`).
+  - Name composables as nouns (`PhotoGrid`, `AlbumChip`); wrapper slots get
+    `Header`/`Content` suffixes.
+  - Never call suspend or heavy functions in composition; use
+    `LaunchedEffect`/`remember`/ViewModels.
+  - Use stable/immutable types (`@Immutable`, immutable data classes) to avoid
+    recomposition storms.
+  - `LazyColumn`/`LazyRow` items must use `key =` with a stable ID
+    (e.g., MediaStore photo ID), never array index.
+- **Architecture:** MVVM with unidirectional data flow (UDF).
+  - ViewModels expose `StateFlow<UiState>` + one-shot events via `SharedFlow`.
+  - Use `collectAsStateWithLifecycle()`, never `collectAsState()`.
+  - Repositories return `Result<T>` or sealed `UiResult`; the UI never sees
+    exceptions.
+- **Coroutines:** `Dispatchers.IO` for MediaStore/file work,
+  `Dispatchers.Default` for ML-bound calls, `viewModelScope` in ViewModels.
+  Never `GlobalScope`.
+- **Permissions:** All photo/storage permissions flow through one
+  `PermissionEffect` flow; handle Android 13+ (READ_MEDIA_IMAGES) vs older
+  (READ_EXTERNAL_STORAGE) explicitly.
+## 4. Rust
+
+- **Toolchain:** Follow `rust-toolchain.toml` (if present); `cargo fmt` and
+  `cargo clippy` must pass with no warnings before committing.
+- **Style:** Rust 2021 edition; `thiserror` for library errors, `anyhow` only at
+  the binary/top layer.
+- **Unsafe code:** Isolate JNI code in one module (`jni/`), keep `unsafe` blocks
+  minimal, and document safety invariants (`/// # Safety`) on every unsafe fn.
+- **Panics across FFI are fatal.** Never `unwrap()`/`expect()` in code reachable
+  from JNI; return `Result` and convert to Java exceptions at the boundary.
+- **Bindings:** Generated via UniFFI (or similar) — never hand-edit generated
+  Kotlin/Java binding files.
+- **Memory:** Ownership across FFI is explicit; document who frees what. Prefer
+  byte buffers/indices over creating Android-native objects in Rust.
+- **Testing:** Core classification logic must be pure and testable with
+  `cargo test`; keep file I/O separate from classification logic.
+
+## 5. AI / ML
+
+- **Models:** Bundled as assets (`classifier_v1.onnx`), versioned semantically;
+  large model files may be downloaded on first run with checksum validation.
+- **Inference:** Always on a background dispatcher with a progress UI state;
+  batch thumbnails per pass. Cache results keyed by
+  `(photoId, photoHash, modelVersion)` so unchanged photos are never
+  re-classified.
+- **Mobile-optimized:** Prefer quantized int8 ONNX/TFLite models for on-device
+  inference via the Rust runtime.
+- **Heuristics first:** Cheap signals (screenshot dimensions, missing EXIF,
+  duplicate hashes) run before model inference to save battery/CPU.
+- **Categories:** `PhotoCategory` (Person, Food, Screenshot, Document, Meme,
+  Other...) is a sealed interface in Kotlin mirrored by a Rust enum — keep both
+  in sync and covered by tests.
+- **Thresholds:** Raw scores never reach UI; map through confidence thresholds
+  defined in one config location with a `// WHY` comment per threshold.
+- **Privacy:** No photo data ever leaves the device; analytics must not include
+  image content or identifiers. Note this in each ML module header.
+
+## 6. Database & Caching
+
+- Local persistence (Room or similar) stores classification results, never
+  photo binaries.
+- All DB access through repositories/DAOs — never query from a composable.
+- Schema changes require a Room migration plus a migration test.
+
+## 7. Git & CI
+
+- Branches: `feature/<topic>`, `fix/<topic>`, `rust/<topic>`.
+- Before pushing: `./gradlew lint test` and `cargo fmt --check && cargo clippy
+  && cargo test` must pass.
+- Never commit build artifacts or generated bindings (`.gradle/`, `build/`,
+  `target/`, generated bindings are gitignored).
+
+## 8. Accessibility & UX (Compose)
+
+- Every interactive element has a semantics label (thumbnails announce the
+  category, e.g., "Screenshot, taken June 3").
+- Support font scaling (sp sizes, not dp) and dark mode.
+- Destructive actions (delete) always require confirmation and support undo via
+  a snackbar.
+
+

@@ -1,0 +1,68 @@
+name: Build APK
+
+# Build the debug APK only when code lands on main (feature branches are
+# validated locally / by PR checks instead).
+on:
+  push:
+    branches: [main]
+
+permissions:
+  # Needed to publish the rolling "latest" release with the APK attached.
+  contents: write
+
+jobs:
+  build:
+    name: Assemble debug APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+
+    steps:
+      # NOTE: we deliberately do NOT use actions/checkout here. This
+      # repository uses Git's SHA-256 object format, which actions/checkout
+      # does not support — its fetch-by-object-ID fails with
+      # "couldn't find remote ref". A plain clone by branch name works fine.
+      - name: Check out repository (clone by ref)
+        working-directory: ${{ github.workspace }}
+        env:
+          REPO: ${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${REPO}.git" .
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle (with caching)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: photo-cleaner-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      # Keeps a single rolling "latest" pre-release so anyone can download
+      # the newest APK from the repo's Releases page without logging in.
+      # The APK is debug-signed — Android will ask to allow unknown sources.
+      - name: Publish APK to rolling 'latest' release
+        uses: ncipollo/release-action@v1
+        with:
+          tag: latest
+          name: Latest build (main)
+          prerelease: true
+          allowUpdates: true
+          replacesArtifacts: true
+          artifacts: android/app/build/outputs/apk/debug/app-debug.apk
+          artifactContentType: application/vnd.android.package-archive
+          body: >
+            Automatic build from the latest commit on main. Install by
+            enabling "Install unknown apps" for your browser/file manager,
+            then opening the APK on an Android 8.0+ device.

@@ -1,0 +1,37 @@
+package com.ilmu.photocleaner.data
+
+import android.content.IntentSender
+import com.ilmu.photocleaner.domain.Photo
+
+/** Outcome of a request to move photos to the system trash. */
+sealed interface DeletionResult {
+
+    /**
+     * The OS requires the user to approve the change via a system dialog.
+     * Launch the returned [IntentSender] and report the result back.
+     */
+    data class ConfirmationRequired(val intentSender: IntentSender) : DeletionResult
+
+    /** Photos were deleted (or trashed) without further user action. */
+    data object Success : DeletionResult
+
+    /** Deletion failed — the error message is safe to show to the user. */
+    data class Failure(val error: Throwable) : DeletionResult
+}
+
+/**
+ * Access to the device photo gallery. Implementations must be safe to call
+ * from any dispatcher (they switch internally).
+ */
+interface PhotoRepository {
+
+    /** Loads all device photos, newest first. */
+    suspend fun loadPhotos(): Result<List<Photo>>
+
+    /**
+     * Moves [photos] to the system trash (recoverable). On Android 11+ this
+     * usually returns [DeletionResult.ConfirmationRequired]; the caller must
+     * launch the returned [IntentSender] and then report the user's decision.
+     */
+    suspend fun trashPhotos(photos: List<Photo>): DeletionResult
+}

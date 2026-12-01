@@ -1,0 +1,23 @@
+# Gradle / Android
+.gradle/
+build/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/.kotlin/
+android/captures/
+*.iml
+*.keystore
+!debug.keystore
+
+# Rust core (future use)
+rust/target/
+
+# Local convenience copies of built binaries (never committed)
+downloads/
+
+# OS
+.DS_Store
+Thumbs.db
