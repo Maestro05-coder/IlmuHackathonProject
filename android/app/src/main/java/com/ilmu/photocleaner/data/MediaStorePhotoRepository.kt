@@ -7,6 +7,7 @@ import android.content.IntentSender
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,16 +22,70 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
 
     private val resolver = context.contentResolver
 
-    override suspend fun loadPhotos(): Result<List<Photo>> = withContext(Dispatchers.IO) {
+    override suspend fun loadPhotos(albumId: Long?): Result<List<Photo>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val projection = arrayOf(
+                    MediaStore.Images.Media._ID,
+                    MediaStore.Images.Media.DISPLAY_NAME,
+                    MediaStore.Images.Media.DATE_TAKEN,
+                    MediaStore.Images.Media.DATE_ADDED,
+                    MediaStore.Images.Media.SIZE,
+                )
+                // WHY: filter by BUCKET_ID in the query rather than in memory —
+                // MediaStore can answer bucket-filtered scans straight from its index.
+                val selection = albumId?.let { "${MediaStore.Images.Media.BUCKET_ID} = ?" }
+                val selectionArgs = albumId?.let { arrayOf(it.toString()) }
+                val photos = mutableListOf<Photo>()
+                resolver.query(
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    selection,
+                    selectionArgs,
+                    SORT_NEWEST_FIRST,
+                )?.use { cursor ->
+                    val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                    val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+                    val dateTakenColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
+                    val dateAddedColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+                    val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idColumn)
+                        photos += Photo(
+                            id = id,
+                            uri = ContentUris.withAppendedId(
+                                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                id,
+                            ).toString(),
+                            // Fall back to DATE_ADDED when DATE_TAKEN is unset (e.g. screenshots).
+                            dateTakenMillis = when {
+                                cursor.isNull(dateTakenColumn) ->
+                                    cursor.getLong(dateAddedColumn) * MILLIS_PER_SECOND
+                                else -> cursor.getLong(dateTakenColumn)
+                            },
+                            displayName = cursor.getString(nameColumn),
+                            sizeBytes = cursor.getLong(sizeColumn),
+                        )
+                    }
+                }
+                photos
+            }
+        }
+
+    override suspend fun loadAlbums(): Result<List<Album>> = withContext(Dispatchers.IO) {
         runCatching {
             val projection = arrayOf(
                 MediaStore.Images.Media._ID,
-                MediaStore.Images.Media.DISPLAY_NAME,
-                MediaStore.Images.Media.DATE_TAKEN,
-                MediaStore.Images.Media.DATE_ADDED,
-                MediaStore.Images.Media.SIZE,
+                MediaStore.Images.Media.BUCKET_ID,
+                MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
             )
-            val photos = mutableListOf<Photo>()
+            // Rows arrive newest-first, so the first photo seen per bucket is the cover.
+            data class AlbumAggregate(
+                var displayName: String,
+                var photoCount: Int,
+                var coverPhotoUri: String?,
+            )
+            val byBucket = HashMap<Long, AlbumAggregate>()
             resolver.query(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 projection,
@@ -39,30 +94,36 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
                 SORT_NEWEST_FIRST,
             )?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-                val dateTakenColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
-                val dateAddedColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
-                val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
+                val bucketIdColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID)
+                val bucketNameColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
                 while (cursor.moveToNext()) {
+                    val bucketId = cursor.getLong(bucketIdColumn)
                     val id = cursor.getLong(idColumn)
-                    photos += Photo(
-                        id = id,
-                        uri = ContentUris.withAppendedId(
+                    val aggregate = byBucket.getOrPut(bucketId) {
+                        AlbumAggregate(
+                            displayName = cursor.getString(bucketNameColumn)
+                                ?: FALLBACK_ALBUM_NAME,
+                            photoCount = 0,
+                            coverPhotoUri = null,
+                        )
+                    }
+                    aggregate.photoCount++
+                    if (aggregate.coverPhotoUri == null) {
+                        aggregate.coverPhotoUri = ContentUris.withAppendedId(
                             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                             id,
-                        ).toString(),
-                        // Fall back to DATE_ADDED when DATE_TAKEN is unset (e.g. screenshots).
-                        dateTakenMillis = when {
-                            cursor.isNull(dateTakenColumn) ->
-                                cursor.getLong(dateAddedColumn) * MILLIS_PER_SECOND
-                            else -> cursor.getLong(dateTakenColumn)
-                        },
-                        displayName = cursor.getString(nameColumn),
-                        sizeBytes = cursor.getLong(sizeColumn),
-                    )
+                        ).toString()
+                    }
                 }
             }
-            photos
+            byBucket.map { (bucketId, aggregate) ->
+                Album(
+                    id = bucketId,
+                    displayName = aggregate.displayName,
+                    photoCount = aggregate.photoCount,
+                    coverPhotoUri = aggregate.coverPhotoUri,
+                )
+            }.sortedByDescending { it.photoCount }
         }
     }
 
@@ -126,5 +187,6 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
     private companion object {
         const val SORT_NEWEST_FIRST = "${MediaStore.Images.Media.DATE_ADDED} DESC"
         const val MILLIS_PER_SECOND = 1_000L
+        const val FALLBACK_ALBUM_NAME = "Unnamed album"
     }
 }

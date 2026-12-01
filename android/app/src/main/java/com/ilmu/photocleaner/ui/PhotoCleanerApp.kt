@@ -83,6 +83,8 @@ fun PhotoCleanerApp() {
                     }
                 }
 
+                ReviewOneShot.NavigateToReview -> navController.navigate(Routes.REVIEW)
+
                 ReviewOneShot.NavigateToSummary -> navController.navigate(Routes.SUMMARY) {
                     popUpTo(Routes.HOME)
                 }
@@ -104,7 +106,6 @@ fun PhotoCleanerApp() {
                     state = uiState,
                     permission = permission,
                     onEvent = viewModel::onEvent,
-                    onStartReview = { navController.navigate(Routes.REVIEW) },
                 )
             }
             composable(Routes.REVIEW) {

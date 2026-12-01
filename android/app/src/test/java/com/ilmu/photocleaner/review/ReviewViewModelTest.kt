@@ -2,6 +2,7 @@ package com.ilmu.photocleaner.review
 
 import com.ilmu.photocleaner.data.DeletionResult
 import com.ilmu.photocleaner.data.PhotoRepository
+import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.SwipeDirection
 import kotlinx.coroutines.CoroutineScope
@@ -35,10 +36,18 @@ class ReviewViewModelTest {
         Photo(3L, "content://media/3", 3_000L, "three.jpg", 300L),
     )
 
+    private val albums = listOf(
+        Album(10L, "Camera", 2, "content://media/1"),
+        Album(20L, "WhatsApp Images", 1, "content://media/3"),
+    )
+
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        repository = FakePhotoRepository(loadResult = Result.success(photos))
+        repository = FakePhotoRepository(
+            albumsResult = Result.success(albums),
+            loadResult = Result.success(photos),
+        )
         viewModel = ReviewViewModel(repository)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
@@ -55,18 +64,47 @@ class ReviewViewModelTest {
         viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
     }
 
+    /** Grants permission and enters a review session for [album] (all photos if null). */
+    private fun startSession(album: Album?) {
+        grantPermissionAndLoad()
+        viewModel.onEvent(ReviewEvent.SelectAlbum(album))
+    }
+
     @Test
-    fun `permissions granted loads photos`() {
+    fun `permissions granted loads albums not photos`() {
         grantPermissionAndLoad()
         val state = viewModel.uiState.value
         assertTrue(state.permissionGranted)
-        assertEquals(photos, state.photos)
+        assertEquals(albums, state.albums)
+        assertEquals(albums.sumOf { it.photoCount }, state.galleryPhotoCount)
+        assertTrue(state.photos.isEmpty())
         assertFalse(state.isLoading)
     }
 
     @Test
+    fun `selecting album loads its photos and navigates to review`() {
+        startSession(albums[0])
+        val state = viewModel.uiState.value
+        assertEquals(albums[0], state.selectedAlbum)
+        assertEquals(photos, state.photos)
+        assertEquals(10L, repository.requestedAlbumId)
+        assertFalse(state.isLoading)
+        assertTrue(emittedOneShots.contains(ReviewOneShot.NavigateToReview))
+    }
+
+    @Test
+    fun `selecting all photos loads whole gallery without album filter`() {
+        startSession(null)
+        val state = viewModel.uiState.value
+        assertNull(state.selectedAlbum)
+        assertEquals(photos, state.photos)
+        assertNull(repository.requestedAlbumId)
+        assertTrue(emittedOneShots.contains(ReviewOneShot.NavigateToReview))
+    }
+
+    @Test
     fun `swipe right keeps photo and advances`() {
-        grantPermissionAndLoad()
+        startSession(null)
         viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.RIGHT))
         val state = viewModel.uiState.value
         assertEquals(setOf(1L), state.keptIds)
@@ -77,7 +115,7 @@ class ReviewViewModelTest {
 
     @Test
     fun `swipe left marks deletion and offers undo snackbar`() {
-        grantPermissionAndLoad()
+        startSession(null)
         viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.LEFT))
         val state = viewModel.uiState.value
         assertEquals(setOf(1L), state.deletedIds)
@@ -89,7 +127,7 @@ class ReviewViewModelTest {
 
     @Test
     fun `undo reverts last swipe`() {
-        grantPermissionAndLoad()
+        startSession(null)
         viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.LEFT))
         viewModel.onEvent(ReviewEvent.UndoLastSwipe)
         val state = viewModel.uiState.value
@@ -101,7 +139,7 @@ class ReviewViewModelTest {
 
     @Test
     fun `swiping through whole deck empties it`() {
-        grantPermissionAndLoad()
+        startSession(null)
         repeat(photos.size) { viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.RIGHT)) }
         val state = viewModel.uiState.value
         assertTrue(state.isDeckEmpty)
@@ -111,7 +149,7 @@ class ReviewViewModelTest {
 
     @Test
     fun `apply deletions trashes marked photos and finishes session`() {
-        grantPermissionAndLoad()
+        startSession(null)
         viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.LEFT))
         viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.RIGHT))
         viewModel.onEvent(ReviewEvent.ApplyDeletions)
@@ -125,13 +163,20 @@ class ReviewViewModelTest {
     @Test
     fun `load failure surfaces error`() {
         repository.loadResult = Result.failure(IllegalStateException("boom"))
-        grantPermissionAndLoad()
+        startSession(null)
         assertEquals("boom", viewModel.uiState.value.error)
     }
 
     @Test
-    fun `finish review without deletions keeps photos`() {
+    fun `album load failure surfaces error`() {
+        repository.albumsResult = Result.failure(IllegalStateException("album boom"))
         grantPermissionAndLoad()
+        assertEquals("album boom", viewModel.uiState.value.error)
+    }
+
+    @Test
+    fun `finish review without deletions keeps photos`() {
+        startSession(null)
         viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.LEFT))
         viewModel.onEvent(ReviewEvent.FinishReview)
         val state = viewModel.uiState.value
@@ -142,7 +187,7 @@ class ReviewViewModelTest {
 
     @Test
     fun `restart resets session state`() {
-        grantPermissionAndLoad()
+        startSession(albums[0])
         viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.RIGHT))
         viewModel.onEvent(ReviewEvent.FinishReview)
         viewModel.onEvent(ReviewEvent.Restart)
@@ -151,15 +196,29 @@ class ReviewViewModelTest {
         assertEquals(DeletionState.IDLE, state.deletionState)
         assertEquals(0, state.currentIndex)
         assertTrue(state.keptIds.isEmpty())
+        // Restart returns to the album picker, not straight into a deck.
+        assertNull(state.selectedAlbum)
+        assertTrue(state.photos.isEmpty())
+        assertEquals(albums, state.albums)
     }
 
     private class FakePhotoRepository(
+        var albumsResult: Result<List<Album>>,
         var loadResult: Result<List<Photo>>,
         private val trashResult: DeletionResult = DeletionResult.Success,
     ) : PhotoRepository {
         var trashed: List<Photo> = emptyList()
 
-        override suspend fun loadPhotos(): Result<List<Photo>> = loadResult
+        /** Album id of the last loadPhotos call; null = whole gallery. */
+        var requestedAlbumId: Long? = null
+            private set
+
+        override suspend fun loadPhotos(albumId: Long?): Result<List<Photo>> {
+            requestedAlbumId = albumId
+            return loadResult
+        }
+
+        override suspend fun loadAlbums(): Result<List<Album>> = albumsResult
 
         override suspend fun trashPhotos(photos: List<Photo>): DeletionResult {
             trashed = photos

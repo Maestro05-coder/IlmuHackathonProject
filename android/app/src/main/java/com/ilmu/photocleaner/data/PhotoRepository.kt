@@ -1,6 +1,7 @@
 package com.ilmu.photocleaner.data
 
 import android.content.IntentSender
+import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
 
 /** Outcome of a request to move photos to the system trash. */
@@ -25,8 +26,17 @@ sealed interface DeletionResult {
  */
 interface PhotoRepository {
 
-    /** Loads all device photos, newest first. */
-    suspend fun loadPhotos(): Result<List<Photo>>
+    /**
+     * Loads photos, newest first. [albumId] selects a single album
+     * (MediaStore bucket); `null` loads the whole gallery.
+     */
+    suspend fun loadPhotos(albumId: Long? = null): Result<List<Photo>>
+
+    /**
+     * Loads the gallery's albums (Camera, WhatsApp Images, Screenshots, …)
+     * with photo counts and a cover thumbnail each, largest album first.
+     */
+    suspend fun loadAlbums(): Result<List<Album>>
 
     /**
      * Moves [photos] to the system trash (recoverable). On Android 11+ this

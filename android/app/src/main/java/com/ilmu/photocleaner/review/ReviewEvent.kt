@@ -1,6 +1,7 @@
 package com.ilmu.photocleaner.review
 
 import android.content.IntentSender
+import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.SwipeDirection
 
 /** Intent dispatched by the UI, handled by [ReviewViewModel.onEvent]. */
@@ -10,6 +11,12 @@ sealed interface ReviewEvent {
 
     /** Re-query MediaStore (retry after an error, or refresh after deletions). */
     data object ReloadPhotos : ReviewEvent
+
+    /**
+     * The user picked an album (or the whole gallery with `null`) on the home
+     * screen; load its photos and start a review session for it.
+     */
+    data class SelectAlbum(val album: Album?) : ReviewEvent
 
     /** The user swiped the current card. */
     data class Swipe(val direction: SwipeDirection) : ReviewEvent
@@ -42,6 +49,9 @@ sealed interface ReviewOneShot {
 
     /** Launch the system dialog that approves the batch deletion. */
     data class LaunchDeletionApproval(val intentSender: IntentSender) : ReviewOneShot
+
+    /** The selected album's photos are loaded — open the review screen. */
+    data object NavigateToReview : ReviewOneShot
 
     /** Navigate to the session summary screen. */
     data object NavigateToSummary : ReviewOneShot

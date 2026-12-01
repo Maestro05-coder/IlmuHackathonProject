@@ -1,0 +1,8 @@
+2026-12-01T10:42:06.7580000Z Evaluating build.if
+2026-12-01T10:42:06.7580000Z Evaluating: success()
+2026-12-01T10:42:06.7580000Z Result: true
+2026-12-01T10:42:06.7610000Z Requested labels: ubuntu-latest
+2026-12-01T10:42:06.7610000Z Job defined at: Maestro05-coder/IlmuHackathonProject/.github/workflows/build-apk.yml@refs/heads/main
+2026-12-01T10:42:06.7610000Z Waiting for a runner to pick up this job...
+2026-12-01T10:42:06.8920000Z Job is about to start running on the hosted runner: GitHub Actions 1000000003
+2026-12-01T10:42:06.8940000Z Job is waiting for a hosted runner to come online.

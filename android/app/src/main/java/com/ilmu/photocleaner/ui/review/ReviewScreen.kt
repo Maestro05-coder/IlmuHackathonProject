@@ -63,7 +63,7 @@ fun ReviewScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("${state.reviewedCount} / ${state.totalPhotos}") },
+            title = { Text("${state.reviewScopeName} · ${state.reviewedCount} / ${state.totalPhotos}") },
             navigationIcon = {
                 IconButton(onClick = onExit) {
                     Icon(

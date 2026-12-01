@@ -3,17 +3,21 @@ package com.ilmu.photocleaner.ui.home
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -29,25 +33,29 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.ilmu.photocleaner.R
+import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.review.ReviewEvent
 import com.ilmu.photocleaner.review.ReviewUiState
 import com.ilmu.photocleaner.ui.permission.PhotoPermissionState
 
 /**
- * Entry screen: permission gate, gallery size, and a mockup of the future
- * category groups. Stateless — renders [state] and dispatches events.
+ * Entry screen: permission gate, album picker (Camera, WhatsApp Images, …),
+ * and a mockup of the future category groups. Stateless — renders [state]
+ * and dispatches events.
  */
 @Composable
 fun HomeScreen(
     state: ReviewUiState,
     permission: PhotoPermissionState,
     onEvent: (ReviewEvent) -> Unit,
-    onStartReview: () -> Unit,
 ) {
     val context = LocalContext.current
 
@@ -89,10 +97,18 @@ fun HomeScreen(
                 onRetry = { onEvent(ReviewEvent.ReloadPhotos) },
             )
 
-            else -> StartReviewCard(
-                photoCount = state.totalPhotos,
-                onStartReview = onStartReview,
-            )
+            else -> {
+                AllPhotosCard(
+                    photoCount = state.galleryPhotoCount,
+                    onStartReview = { onEvent(ReviewEvent.SelectAlbum(null)) },
+                )
+                if (state.albums.isNotEmpty()) {
+                    AlbumsCard(
+                        albums = state.albums,
+                        onAlbumSelected = { onEvent(ReviewEvent.SelectAlbum(it)) },
+                    )
+                }
+            }
         }
 
         ComingSoonCard()
@@ -189,7 +205,7 @@ private fun ErrorCard(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun StartReviewCard(photoCount: Int, onStartReview: () -> Unit) {
+private fun AllPhotosCard(photoCount: Int, onStartReview: () -> Unit) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -214,8 +230,72 @@ private fun StartReviewCard(photoCount: Int, onStartReview: () -> Unit) {
                 enabled = photoCount > 0,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(if (photoCount > 0) "Start reviewing" else "No photos found")
+                Text(if (photoCount > 0) "Review all photos" else "No photos found")
             }
+        }
+    }
+}
+
+@Composable
+private fun AlbumsCard(
+    albums: List<Album>,
+    onAlbumSelected: (Album) -> Unit,
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("Review a single album", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            albums.forEach { album ->
+                AlbumRow(album = album, onClick = { onAlbumSelected(album) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumRow(album: Album, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val cover = album.coverPhotoUri
+        if (cover != null) {
+            AsyncImage(
+                model = cover,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Filled.PhotoLibrary,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(48.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = album.displayName,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = "${album.photoCount} photos",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

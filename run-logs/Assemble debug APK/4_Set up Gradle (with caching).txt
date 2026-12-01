@@ -1,0 +1,34 @@
+﻿2026-12-01T10:42:12.3281923Z ##[group]Run gradle/actions/setup-gradle@v4
+2026-12-01T10:42:12.3283946Z with:
+2026-12-01T10:42:12.3285292Z   cache-disabled: false
+2026-12-01T10:42:12.3286899Z   cache-read-only: false
+2026-12-01T10:42:12.3288528Z   cache-write-only: false
+2026-12-01T10:42:12.3290298Z   cache-overwrite-existing: false
+2026-12-01T10:42:12.3292432Z   cache-cleanup: on-success
+2026-12-01T10:42:12.3294409Z   gradle-home-cache-includes: caches
+notifications
+
+2026-12-01T10:42:12.3296577Z   add-job-summary: always
+2026-12-01T10:42:12.3298343Z   add-job-summary-as-pr-comment: never
+2026-12-01T10:42:12.3300265Z   dependency-graph: disabled
+2026-12-01T10:42:12.3302536Z   dependency-graph-report-dir: dependency-graph-reports
+2026-12-01T10:42:12.3304930Z   dependency-graph-continue-on-failure: true
+2026-12-01T10:42:12.3306967Z   build-scan-publish: false
+2026-12-01T10:42:12.3308650Z   validate-wrappers: true
+2026-12-01T10:42:12.3310350Z   allow-snapshot-wrappers: false
+2026-12-01T10:42:12.3312461Z   gradle-home-cache-strict-match: false
+2026-12-01T10:42:12.3314445Z   workflow-job-context: null
+2026-12-01T10:42:12.3331193Z   github-token: ***
+2026-12-01T10:42:12.3332715Z env:
+2026-12-01T10:42:12.3334683Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-01T10:42:12.3337935Z   JAVA_HOME_17_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/17.0.21-2/x64
+2026-12-01T10:42:12.3340543Z ##[endgroup]
+2026-12-01T10:42:12.9812055Z Merged default JDK locations into /home/runner/.m2/toolchains.xml
+2026-12-01T10:42:12.9816360Z Preparing cache for cleanup.
+2026-12-01T10:42:12.9832482Z ##[group]Restore Gradle state from cache
+2026-12-01T10:42:13.0631707Z Gradle User Home cache not found. Will initialize empty.
+2026-12-01T10:42:13.0633425Z ##[endgroup]
+2026-12-01T10:42:13.0784207Z ##[group]All Gradle Wrapper jars are valid
+2026-12-01T10:42:13.0791896Z ✓ Found known Gradle Wrapper JAR files:
+2026-12-01T10:42:13.0793588Z   7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172 android/gradle/wrapper/gradle-wrapper.jar
+2026-12-01T10:42:13.0796051Z ##[endgroup]

@@ -1,0 +1,8 @@
+﻿2026-12-01T10:42:11.2599340Z ##[group]Run git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${REPO}.git" .
+2026-12-01T10:42:11.2603758Z [36;1mgit clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${REPO}.git" .[0m
+2026-12-01T10:42:11.2647328Z shell: /usr/bin/bash -e {0}
+2026-12-01T10:42:11.2648676Z env:
+2026-12-01T10:42:11.2649616Z   REPO: Maestro05-coder/IlmuHackathonProject
+2026-12-01T10:42:11.2659069Z   TOKEN: ***
+2026-12-01T10:42:11.2659922Z ##[endgroup]
+2026-12-01T10:42:11.2842212Z Cloning into '.'...
