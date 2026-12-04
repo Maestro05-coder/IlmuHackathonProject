@@ -23,10 +23,20 @@ pub const DARKNESS_LUMA_MEAN_THRESHOLD: f32 = 40.0;
 /// daylight scenes rarely exceed 200.
 pub const BRIGHTNESS_LUMA_MEAN_THRESHOLD: f32 = 215.0;
 
+/// Grid the blur scorer normalizes every buffer to before computing the
+/// Laplacian.
+///
+/// WHY: variance-of-Laplacian is resolution-dependent (downsampling strips
+/// high-frequency energy), so scoring at arbitrary sizes would make
+/// [`BLUR_VARIANCE_THRESHOLD`] meaningless. Normalizing to one fixed grid
+/// makes one threshold valid for every thumbnail size Kotlin sends.
+pub const BLUR_NORMALIZED_GRID: usize = 64;
+
 /// Variance-of-Laplacian below which a photo is flagged "blurry".
 ///
 /// WHY: sharp images have high Laplacian variance (edge energy); blurry
 /// ones flatten toward 0. The threshold is tuned on grayscale [0,1]
-/// normalized 8x8 thumbnails — small buffers compress variance, so the
-/// bar is deliberately low.
+/// normalized [`BLUR_NORMALIZED_GRID`]x[`BLUR_NORMALIZED_GRID`] buffers —
+/// `blur_score` rescales every input to that grid, so the value holds for
+/// any thumbnail resolution.
 pub const BLUR_VARIANCE_THRESHOLD: f32 = 0.01;

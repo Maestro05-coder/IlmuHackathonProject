@@ -1,13 +1,19 @@
 //! Quality scoring on raw grayscale pixel buffers: blur (variance of
 //! Laplacian) and brightness (mean luminance).
 
+use crate::config::BLUR_NORMALIZED_GRID;
 use crate::error::CoreError;
+use crate::hashing::box_downscale;
 
 /// Compute the blur score of a grayscale image: the variance of the
 /// Laplacian, computed on [0,1]-normalized pixels.
 ///
-/// Low variance ⇒ little edge energy ⇒ blurry. Compare against
-/// [`crate::config::BLUR_VARIANCE_THRESHOLD`].
+/// The input is first box-downscaled to a fixed
+/// [`BLUR_NORMALIZED_GRID`]x[`BLUR_NORMALIZED_GRID`] grid, so the score —
+/// and therefore [`crate::config::BLUR_VARIANCE_THRESHOLD`] — is
+/// resolution-independent.
+///
+/// Low variance ⇒ little edge energy ⇒ blurry.
 pub fn blur_score(width: usize, height: usize, gray: &[u8]) -> Result<f32, CoreError> {
     if gray.is_empty() {
         return Err(CoreError::EmptyInput);
@@ -25,13 +31,22 @@ pub fn blur_score(width: usize, height: usize, gray: &[u8]) -> Result<f32, CoreE
         });
     }
 
+    let grid = box_downscale(
+        gray,
+        width,
+        height,
+        BLUR_NORMALIZED_GRID,
+        BLUR_NORMALIZED_GRID,
+    );
+    let w = BLUR_NORMALIZED_GRID;
+
     // 4-neighbor Laplacian on the interior; normalized to [0,1] pixels.
-    let at = |row: usize, col: usize| f32::from(gray[row * width + col]) / 255.0;
+    let at = |row: usize, col: usize| f32::from(grid[row * w + col]) / 255.0;
     let mut sum = 0.0f32;
     let mut sum_sq = 0.0f32;
     let mut count = 0u64;
-    for row in 1..height - 1 {
-        for col in 1..width - 1 {
+    for row in 1..w - 1 {
+        for col in 1..w - 1 {
             let lap = 4.0 * at(row, col)
                 - at(row - 1, col)
                 - at(row + 1, col)
@@ -112,6 +127,21 @@ mod tests {
             },
         );
         assert!(blur_score(32, 32, &sharp).unwrap() > blur_score(32, 32, &soft).unwrap());
+    }
+
+    #[test]
+    fn blur_score_is_resolution_independent() {
+        // The same structure rendered at two thumbnail sizes must score
+        // identically: blur_score normalizes to a fixed grid internally,
+        // so one threshold works for any input resolution.
+        let small = buffer(32, 32, |r, _| if r < 16 { 255 } else { 0 });
+        let big = buffer(128, 128, |r, _| if r < 64 { 255 } else { 0 });
+        let a = blur_score(32, 32, &small).unwrap();
+        let b = blur_score(128, 128, &big).unwrap();
+        assert_eq!(
+            a, b,
+            "same structure at different sizes must score identically"
+        );
     }
 
     #[test]

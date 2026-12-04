@@ -43,7 +43,14 @@ pub fn dhash(width: usize, height: usize, gray: &[u8]) -> Result<u64, CoreError>
 
 /// Box-filter downscale of a row-major u8 grayscale buffer to
 /// `out_w x out_h`. Averaging in u32 to avoid overflow.
-fn box_downscale(gray: &[u8], width: usize, height: usize, out_w: usize, out_h: usize) -> Vec<u8> {
+/// Shared with `quality`, which normalizes buffers the same way.
+pub(crate) fn box_downscale(
+    gray: &[u8],
+    width: usize,
+    height: usize,
+    out_w: usize,
+    out_h: usize,
+) -> Vec<u8> {
     let mut out = vec![0u8; out_w * out_h];
     for out_row in 0..out_h {
         let src_row_start = out_row * height / out_h;
