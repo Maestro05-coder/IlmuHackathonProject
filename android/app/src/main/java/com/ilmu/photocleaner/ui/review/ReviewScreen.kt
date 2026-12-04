@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.ilmu.photocleaner.domain.Photo
@@ -73,7 +74,24 @@ fun ReviewScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("${state.reviewScopeName} · ${state.reviewedCount} / ${state.totalPhotos}") },
+            // WHY a two-line title: "Album · 123 / 400" wraps on long album
+            // names, pushing the counter behind the card stack. Separate
+            // lines keep the name and counter readable at any length.
+            title = {
+                Column {
+                    Text(
+                        text = state.reviewScopeName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${state.reviewedCount} / ${state.totalPhotos}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
             navigationIcon = {
                 IconButton(onClick = onExit) {
                     Icon(
@@ -96,7 +114,7 @@ fun ReviewScreen(
                     }
                 }
                 Text(
-                    text = "${state.keptIds.size} kept · ${state.deletedIds.size} to delete",
+                    text = "${state.keptIds.size} kept · ${state.deletedIds.size} del",
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(end = 16.dp),
                 )
