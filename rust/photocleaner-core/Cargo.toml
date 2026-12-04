@@ -1,0 +1,9 @@
+[package]
+name = "photocleaner-core"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Pure-compute Rust core: hashing, quality scoring, heuristics, duplicates, scoring, rerank, similarity."
+
+[lib]
+crate-type = ["lib", "cdylib"]
