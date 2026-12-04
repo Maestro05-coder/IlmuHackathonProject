@@ -30,7 +30,7 @@ pub fn find_duplicates(hashes: &[u64]) -> Result<Vec<DuplicateGroup>, CoreError>
     let mut parent: Vec<usize> = (0..n).collect();
     let mut exact_with_parent = vec![false; n];
 
-    fn find(parent: &mut Vec<usize>, mut x: usize) -> usize {
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
         while parent[x] != x {
             parent[x] = parent[parent[x]]; // path halving
             x = parent[x];
