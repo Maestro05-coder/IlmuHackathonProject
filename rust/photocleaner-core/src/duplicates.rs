@@ -11,9 +11,9 @@ pub fn hamming_distance(a: u64, b: u64) -> u32 {
 
 /// A group of photos (by index into the input slice) that are duplicates
 /// of each other. Single-element groups mean "unique photo".
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DuplicateGroup {
-    pub indices: Vec<usize>,
+    pub indices: Vec<u32>,
     pub exact: bool,
 }
 
@@ -64,7 +64,10 @@ pub fn find_duplicates(hashes: &[u64]) -> Result<Vec<DuplicateGroup>, CoreError>
         .into_values()
         .map(|indices| {
             let exact = indices.len() > 1 && indices.iter().any(|&i| exact_with_parent[i]);
-            DuplicateGroup { indices, exact }
+            DuplicateGroup {
+                indices: indices.iter().map(|&i| i as u32).collect(),
+                exact,
+            }
         })
         .collect())
 }

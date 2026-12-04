@@ -4,7 +4,8 @@
 use std::fmt;
 
 /// Errors produced by the core.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
+#[uniffi(flat_error)]
 pub enum CoreError {
     /// A pixel buffer had dimensions that don't match its declared size,
     /// or is empty where content is required.

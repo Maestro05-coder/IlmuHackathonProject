@@ -8,7 +8,7 @@ use crate::error::CoreError;
 
 /// One category per photo, mirroring the Kotlin `Category` enum.
 /// Keep the two in sync — names and order are part of the FFI contract.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
 pub enum Category {
     People,
     Food,

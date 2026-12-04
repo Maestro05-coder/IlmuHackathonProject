@@ -7,12 +7,15 @@
 pub mod config;
 pub mod duplicates;
 pub mod error;
+pub mod ffi;
 pub mod hashing;
 pub mod heuristics;
 pub mod quality;
 pub mod rerank;
 pub mod scoring;
 pub mod similarity;
+
+uniffi::setup_scaffolding!("photocleaner");
 
 #[cfg(test)]
 mod smoke_tests {

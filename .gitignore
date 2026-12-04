@@ -21,3 +21,6 @@ downloads/
 # OS
 .DS_Store
 Thumbs.db
+
+# UniFFI generated bindings (never committed, per AGENTS.md)
+rust/bindings/

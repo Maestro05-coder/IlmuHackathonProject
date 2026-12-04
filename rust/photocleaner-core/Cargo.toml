@@ -7,3 +7,10 @@ description = "Pure-compute Rust core: hashing, quality scoring, heuristics, dup
 
 [lib]
 crate-type = ["lib", "cdylib"]
+
+[dependencies]
+uniffi = { version = "0.33.0", features = ["cli", "build"] }
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
