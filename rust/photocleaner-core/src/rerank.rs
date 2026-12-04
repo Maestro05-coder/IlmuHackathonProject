@@ -99,7 +99,7 @@ mod tests {
     fn deleted_similar_candidates_rise_to_the_front() {
         // Candidates 10 and 11 look like the deleted "junk" (screenshots,
         // same direction); candidate 12 looks like the kept one.
-        let deleted_ish = vec![10, 11];
+        let deleted_ish = [10, 11];
         let kept_ish = 12;
         let cands = vec![
             cand(kept_ish, &[1.0, 0.9]),
