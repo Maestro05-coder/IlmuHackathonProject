@@ -1,6 +1,28 @@
-# IlmuHackathonProject
+# Photo Cleaner — IlmuHackathonProject
 
-In simple terms, a mobile app that focuses on deleting photos. Take it as you will.
+A mobile app that focuses on deleting photos. Take it as you will.
+
+Review your gallery like Tinder: pick an album, swipe **left to delete** /
+**right to keep**, and only when you hit **Apply** are the marked photos
+moved to the system trash — recoverable, confirmed, and undoable.
+
+> 📱 See [`android/README.md`](android/README.md) for the full app README:
+> features, project layout, build & run instructions, and current limitations.
+
+## What works today
+
+- Album picker (whole gallery or any album: Camera, WhatsApp, Screenshots, …)
+- Swipe review loop with progress and undo
+- Safe, trash-first batch deletion via MediaStore
+- Fully on-device — photos never leave the phone
+
+## What's next
+
+- ML auto-categorization (people, food, screenshots, memes, documents, pets,
+  scenery) via ONNX/CLIP, plus quality flags (blurry, dark, duplicates)
+- Rust core (UniFFI) for hashing, blur scoring, duplicate detection, and
+  swipe-based personalization (`rerank()`)
+- See [`AGENTS.md`](AGENTS.md) for the full architecture plan
 
 ## Getting Started
 
@@ -8,13 +30,9 @@ Clone this repository to work on it locally:
 
 ```bash
 git clone https://github.com/Maestro05-coder/IlmuHackathonProject.git
+cd IlmuHackathonProject/android
+./gradlew :app:assembleDebug
 ```
 
-This local folder (`D:\downloads\IlmuHackathonProject`) is connected to `origin`, so you can commit and push from here:
-
-```bash
-git add .
-git commit -m "Your message"
-git push
-```
-
+Open the `android/` folder in Android Studio to run the app on a device or
+emulator (API 26+).
