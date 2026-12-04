@@ -40,3 +40,23 @@ pub const BLUR_NORMALIZED_GRID: usize = 64;
 /// `blur_score` rescales every input to that grid, so the value holds for
 /// any thumbnail resolution.
 pub const BLUR_VARIANCE_THRESHOLD: f32 = 0.01;
+
+/// Minimum short/long edge ratio of a phone screen (9:22 ≈ 0.41, so a
+/// little slack below 9:16 = 0.5625 keeps tall foldables covered).
+///
+/// WHY: screenshots are full-screen captures, so short/long matches the
+/// device screen. Anything slimmer than this band is not a phone screen.
+pub const SCREENSHOT_ASPECT_RATIO_MIN: f32 = 0.45;
+
+/// Maximum short/long edge ratio of a phone screen.
+///
+/// WHY: 16:10 tablets = 0.625 must pass; 3:4 camera crops = 0.75 and
+/// squares = 1.0 must fail. 0.65 splits that gap.
+pub const SCREENSHOT_ASPECT_RATIO_MAX: f32 = 0.65;
+
+/// Shortest edge (pixels) a screenshot candidate must have.
+///
+/// WHY: real phone screens are ≥ ~720px on the short edge. Thumbnails or
+/// icons with screen-like aspects are excluded, so tiny UI images don't
+/// get misfiled as screenshots.
+pub const SCREENSHOT_MIN_EDGE_PIXELS: usize = 480;
