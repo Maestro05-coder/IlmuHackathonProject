@@ -111,3 +111,16 @@ pub const CONFIDENCE_CONTRIBUTION_MAX: f32 = 5.0;
 /// the floor is the people base. One place to rescale if the table moves.
 pub const MIN_SCORE: f32 = 0.0;
 pub const MAX_SCORE: f32 = 181.0;
+
+/// Weight of the deleted-labels centroid similarity in the rerank blend.
+///
+/// WHY: users swipe delete far more often than keep, and deleting junk is
+/// the app's job — a deck that surfaces lookalikes of already-deleted
+/// junk first clears galleries fastest.
+pub const RERANK_DELETED_WEIGHT: f32 = 1.0;
+
+/// Weight of the kept-labels centroid similarity (subtracted).
+///
+/// WHY: below the deleted weight so one bad keep can't bury the whole
+/// deck, but large enough to push treasured-photo lookalikes down.
+pub const RERANK_KEPT_WEIGHT: f32 = 0.5;
