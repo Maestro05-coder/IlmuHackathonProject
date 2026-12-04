@@ -70,7 +70,7 @@ pub fn detect_category(input: &HeuristicInput<'_>) -> Result<Category, CoreError
     let (long, short) = (input.width.max(input.height), input.width.min(input.height));
     let ratio = short as f32 / long as f32;
     let screen_shaped =
-        ratio >= SCREENSHOT_ASPECT_RATIO_MIN && ratio <= SCREENSHOT_ASPECT_RATIO_MAX;
+        (SCREENSHOT_ASPECT_RATIO_MIN..=SCREENSHOT_ASPECT_RATIO_MAX).contains(&ratio);
     let big_enough = input.width.min(input.height) >= SCREENSHOT_MIN_EDGE_PIXELS;
     if screen_shaped && big_enough && !input.exif.has_camera_exif() {
         Ok(Category::Screenshot)
@@ -168,9 +168,10 @@ mod tests {
         set.insert(Category::Other);
         assert_eq!(set.len(), 2);
         let mut fset = std::collections::HashSet::new();
-        let mut f1 = Flags::default();
-        f1.blurry = true;
-        fset.insert(f1);
+        fset.insert(Flags {
+            blurry: true,
+            ..Default::default()
+        });
         fset.insert(Flags::default());
         assert_eq!(fset.len(), 2);
     }
