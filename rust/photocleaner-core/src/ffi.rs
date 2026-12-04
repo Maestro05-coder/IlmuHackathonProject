@@ -83,7 +83,7 @@ pub struct FfiCandidate {
 }
 
 /// The entry object Kotlin instantiates.
-#[derive(uniffi::Object)]
+#[derive(uniffi::Object, Default)]
 pub struct Core;
 
 #[uniffi::export]
