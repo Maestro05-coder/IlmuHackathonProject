@@ -37,9 +37,36 @@ android {
     buildFeatures {
         compose = true
     }
+
+    sourceSets {
+        getByName("main") {
+            // Rust core built by scripts/build-rust-android.sh.
+            jniLibs.srcDir("src/main/jniLibs")
+        }
+    }
 }
 
+// Build the Rust core and copy the .so files into jniLibs before Kotlin
+// compilation. Runs only when cargo + the NDK are available, so machines
+// without the toolchain can still build with a previously copied binary.
+val buildRust by tasks.registering(Exec::class) {
+    workingDir(rootDir.parentFile.resolve("scripts"))
+    commandLine("bash", "build-rust-android.sh")
+    onlyIf {
+        val hasCargo = ProcessBuilder("bash", "-c", "command -v cargo >/dev/null 2>&1")
+            .start().waitFor() == 0
+        val sdk = File(System.getenv("ANDROID_HOME") ?: "${System.getProperty("user.home")}/Android/Sdk")
+        val hasNdk = sdk.resolve("ndk").listFiles()?.isNotEmpty() == true
+        hasCargo && hasNdk
+    }
+}
+
+tasks.named("preBuild") { dependsOn(buildRust) }
+
 dependencies {
+    // UniFFI runtime for the Rust core bridge (libphotocleaner.so).
+    implementation("net.java.dev.jna:jna:5.14.0@aar")
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
