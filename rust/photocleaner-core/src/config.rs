@@ -60,3 +60,11 @@ pub const SCREENSHOT_ASPECT_RATIO_MAX: f32 = 0.65;
 /// icons with screen-like aspects are excluded, so tiny UI images don't
 /// get misfiled as screenshots.
 pub const SCREENSHOT_MIN_EDGE_PIXELS: usize = 480;
+
+/// Maximum Hamming distance (of 64 dHash bits) at which two photos count
+/// as near-duplicates.
+///
+/// WHY: dHash is robust to small edits; screenshots and burst shots
+/// typically differ by 0–10 bits after recompression. Above 10 of 64
+/// bits (~16%) the structural difference is usually real content change.
+pub const NEAR_DUPLICATE_HAMMING_THRESHOLD: u32 = 10;
