@@ -250,5 +250,9 @@ class ReviewViewModelTest {
             trashed = photos
             return trashResult
         }
+
+        override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): ByteArray? = null
+
+        override suspend fun hasCameraExif(photo: Photo): Boolean = false
     }
 }

@@ -44,4 +44,17 @@ interface PhotoRepository {
      * launch the returned [IntentSender] and then report the user's decision.
      */
     suspend fun trashPhotos(photos: List<Photo>): DeletionResult
+
+    /**
+     * Loads a downsampled, EXIF-upright grayscale thumbnail: row-major u8,
+     * longest edge ≤ [maxEdgePx] (default 256 — smaller hurts the dHash,
+     * bigger wastes decode time). Returns `null` on decode failure.
+     */
+    suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int = 256): ByteArray?
+
+    /**
+     * True when the photo carries camera EXIF (i.e. it was shot by a camera,
+     * not generated like a screenshot or a downloaded meme).
+     */
+    suspend fun hasCameraExif(photo: Photo): Boolean
 }

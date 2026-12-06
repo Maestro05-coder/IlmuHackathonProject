@@ -44,6 +44,13 @@ android {
             jniLibs.srcDir("src/main/jniLibs")
         }
     }
+
+    lint {
+        // WHY: the committed UniFFI-generated bindings use java.lang.ref.Cleaner
+        // (API 33) with a runtime guard we don't own. Baseline the pre-existing
+        // error instead of disabling the check — new NewApi issues still fail.
+        baseline = file("lint-baseline.xml")
+    }
 }
 
 // Build the Rust core and copy the .so files into jniLibs before Kotlin
@@ -82,6 +89,7 @@ dependencies {
 
     // Image loading from MediaStore content URIs.
     implementation(libs.coil.compose)
+    implementation(libs.exifinterface)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

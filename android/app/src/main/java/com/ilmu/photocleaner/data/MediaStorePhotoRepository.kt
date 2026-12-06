@@ -4,9 +4,13 @@ import android.app.RecoverableSecurityException
 import android.content.ContentUris
 import android.content.Context
 import android.content.IntentSender
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
 import kotlinx.coroutines.Dispatchers
@@ -143,12 +147,83 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
             }
         }
 
+    override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): ByteArray? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = Uri.parse(photo.uri)
+                // Pass 1: bounds only, to compute the sample size.
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { input ->
+                    BitmapFactory.decodeStream(input, null, bounds)
+                } ?: return@withContext null
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, maxEdgePx)
+                }
+                val bitmap = resolver.openInputStream(uri)?.use { input ->
+                    BitmapFactory.decodeStream(input, null, options)
+                } ?: return@withContext null
+
+                val upright = applyExifRotation(uri, bitmap)
+                val w = upright.width
+                val h = upright.height
+                val stride = w
+                val pixels = IntArray(stride * h)
+                upright.getPixels(pixels, 0, stride, 0, 0, w, h)
+                grayscaleBytes(w, h, stride, pixels)
+            }.getOrNull()
+        }
+
+    override suspend fun hasCameraExif(photo: Photo): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            resolver.openInputStream(Uri.parse(photo.uri))?.use { input ->
+                val exif = ExifInterface(input)
+                // A camera photo always carries Make/Model; generated images don't.
+                !exif.getAttribute(ExifInterface.TAG_MAKE).isNullOrEmpty() ||
+                    !exif.getAttribute(ExifInterface.TAG_MODEL).isNullOrEmpty()
+            } ?: false
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Pass-2 sample size so the decoded bitmap's longest edge is at most
+     * [maxEdgePx] after the nearest power-of-two downsample.
+     */
+    private fun sampleSizeFor(width: Int, height: Int, maxEdgePx: Int): Int {
+        var sample = 1
+        var longest = maxOf(width, height)
+        while (longest / (sample * 2) >= maxEdgePx) sample *= 2
+        return sample
+    }
+
+    /** Applies the EXIF orientation from the source stream, if any. */
+    private fun applyExifRotation(uri: Uri, bitmap: Bitmap): android.graphics.Bitmap {
+        val orientation = resolver.openInputStream(uri)?.use { input ->
+            ExifInterface(input).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        } ?: ExifInterface.ORIENTATION_NORMAL
+
+        val rotation = when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        if (rotation == 0f) return bitmap
+        val matrix = Matrix().apply { postRotate(rotation) }
+        return Bitmap.createBitmap(
+            bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true,
+        )
+    }
+
     /**
      * Pre-Android-11 path: delete each URI directly. On Android 10, deleting
      * media owned by another app throws [RecoverableSecurityException], whose
      * pending intent we surface for user approval.
-     */
-    private fun deleteDirectly(uris: List<Uri>): DeletionResult {
+     */    private fun deleteDirectly(uris: List<Uri>): DeletionResult {
         var approval: IntentSender? = null
         var allDeleted = true
         for (uri in uris) {
