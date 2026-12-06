@@ -8,6 +8,7 @@ import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
 import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
 import com.ilmu.photocleaner.data.rust.RustEngine
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,7 +32,7 @@ private object StubEngine : RustEngine {
         throw UnsupportedOperationException()
     override fun findDuplicates(hashes: List<ULong>) = emptyList<uniffi.photocleaner.FfiDuplicateGroup>()
     override fun scorePhoto(category: uniffi.photocleaner.Category, confidence: Float, flags: uniffi.photocleaner.FfiFlags) = 0f
-    override fun rerankDeck(
+    override suspend fun rerankDeck(
         photoIds: List<ULong>,
         embeddings: List<List<Float>>,
         kept: List<List<Float>>,
@@ -43,6 +44,7 @@ private object StubEngine : RustEngine {
 /** Fake analyzer: instant signals, optionally throws, records the VM state mid-analysis. */
 private class FakeAnalyzer(
     private val throwError: Boolean = false,
+    private val gate: CompletableDeferred<Unit>? = null,
 ) : PhotoAnalyzer {
     /** Runs inside [PhotoAnalyzer.analyze] before returning — for observing VM state mid-flight. */
     var duringAnalysis: (() -> Unit)? = null
@@ -52,6 +54,7 @@ private class FakeAnalyzer(
         photos: List<Photo>,
         onProgress: suspend (analyzed: Int, total: Int) -> Unit,
     ): Map<Long, PhotoSignals> {
+        gate?.await()
         duringAnalysis?.invoke()
         if (throwError) throw IllegalStateException("analysis exploded")
         onProgress(photos.size, photos.size)
@@ -153,6 +156,32 @@ class ReviewViewModelAnalysisTest {
         assertEquals(2, state.photos.size)
         // The user still reaches the review screen.
         assertTrue(emittedOneShots.any { it is ReviewOneShot.NavigateToReview })
+    }
+
+    @Test
+    fun `selecting another album while analysis runs discards the stale analysis`() {
+        val gate = CompletableDeferred<Unit>()
+        analyzer = FakeAnalyzer(gate = gate)
+        viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
+        collectJob = CoroutineScope(testDispatcher).launch {
+            viewModel.oneShots.collect { emittedOneShots += it }
+        }
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        // Analysis for the first album is suspended mid-flight.
+        assertTrue(viewModel.uiState.value.isAnalyzing)
+
+        // The user picks a different album; the stale analysis must never write.
+        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(20L, "Other", 2, "content://media/2")))
+        gate.complete(Unit)
+
+        val state = viewModel.uiState.value
+        assertFalse(state.isAnalyzing)
+        // Signals present (from the second album's instant analysis), no error
+        // leaked from the cancelled first analysis.
+        assertTrue(state.signals.isNotEmpty())
+        assertNull(state.error)
     }
 
     @Test

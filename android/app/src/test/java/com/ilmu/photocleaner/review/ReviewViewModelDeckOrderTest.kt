@@ -9,6 +9,7 @@ import com.ilmu.photocleaner.domain.Flags
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
 import com.ilmu.photocleaner.domain.SwipeDirection
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,9 @@ private class FakeEngine : RustEngine {
     /** Maps remaining photo ids to the order the engine wants (identity by default). */
     var rerankResult: ((List<Long>) -> List<Long>)? = null
 
+    /** When set, rerankDeck suspends until released — to simulate a slow Rust call. */
+    var gate: CompletableDeferred<Unit>? = null
+
     override fun analyzeBatch(images: List<FfiGrayImage>, metas: List<FfiPhotoMeta>): List<FfiPhotoAnalysis> =
         throw UnsupportedOperationException("not used in deck-order tests")
 
@@ -54,12 +58,13 @@ private class FakeEngine : RustEngine {
         return if (flags.blurry) base + 5f else base
     }
 
-    override fun rerankDeck(
+    override suspend fun rerankDeck(
         photoIds: List<ULong>,
         embeddings: List<List<Float>>,
         kept: List<List<Float>>,
         deleted: List<List<Float>>,
     ): List<ULong> {
+        gate?.await()
         rerankCalls.add(embeddings)
         keptSeen.add(kept)
         deletedSeen.add(deleted)
@@ -143,6 +148,28 @@ class ReviewViewModelDeckOrderTest {
         )
         viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
         viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 3, "content://media/1")))
+    }
+
+    @Test
+    fun `an undo wins over an in-flight rerank`() {
+        val gate = CompletableDeferred<Unit>()
+        engine.gate = gate
+        engine.rerankResult = { ids -> ids.reversed() }
+
+        viewModel.onEvent(ReviewEvent.Swipe(SwipeDirection.LEFT))
+        // Rerank is suspended inside the fake engine.
+        assertEquals(0, engine.rerankCalls.size)
+
+        viewModel.onEvent(ReviewEvent.UndoLastSwipe)
+        assertEquals(0, viewModel.uiState.value.currentIndex)
+        assertEquals(listOf(1L, 2L, 3L), deckIds())
+
+        // The stale rerank finishes now — it must not overwrite the undo.
+        gate.complete(Unit)
+
+        assertEquals(listOf(1L, 2L, 3L), deckIds())
+        assertEquals(0, viewModel.uiState.value.currentIndex)
+        assertEquals(emptySet<Long>(), viewModel.uiState.value.deletedIds)
     }
 
     @After

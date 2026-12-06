@@ -1,5 +1,32 @@
 package com.ilmu.photocleaner.data
 
+import androidx.exifinterface.media.ExifInterface
+
+/**
+ * Pixel transform described by an EXIF orientation tag.
+ */
+data class ExifTransform(
+    val rotationDegrees: Int,
+    val flipHorizontal: Boolean,
+    val flipVertical: Boolean,
+)
+
+/**
+ * Maps an EXIF orientation to the transform that makes pixels upright.
+ * Covers every orientation, including the flip variants front cameras use
+ * (2/4) and the transpose/transverse combos (5/7).
+ */
+fun exifTransformFor(orientation: Int): ExifTransform = when (orientation) {
+    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> ExifTransform(0, flipHorizontal = true, flipVertical = false)
+    ExifInterface.ORIENTATION_ROTATE_180 -> ExifTransform(180, flipHorizontal = false, flipVertical = false)
+    ExifInterface.ORIENTATION_FLIP_VERTICAL -> ExifTransform(0, flipHorizontal = false, flipVertical = true)
+    ExifInterface.ORIENTATION_TRANSPOSE -> ExifTransform(90, flipHorizontal = true, flipVertical = false)
+    ExifInterface.ORIENTATION_TRANSVERSE -> ExifTransform(270, flipHorizontal = true, flipVertical = false)
+    ExifInterface.ORIENTATION_ROTATE_90 -> ExifTransform(90, flipHorizontal = false, flipVertical = false)
+    ExifInterface.ORIENTATION_ROTATE_270 -> ExifTransform(270, flipHorizontal = false, flipVertical = false)
+    else -> ExifTransform(0, flipHorizontal = false, flipVertical = false)
+}
+
 /**
  * Row-major u8 grayscale conversion of ARGB pixel data.
  *

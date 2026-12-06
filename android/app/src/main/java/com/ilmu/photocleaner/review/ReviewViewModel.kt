@@ -16,8 +16,10 @@ import com.ilmu.photocleaner.data.rust.UniFfiRustEngine
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import com.ilmu.photocleaner.domain.SwipeDecision
 import com.ilmu.photocleaner.domain.SwipeDirection
 import kotlinx.coroutines.channels.BufferOverflow
@@ -49,6 +51,24 @@ class ReviewViewModel(
      */
     private val deckSnapshots = ArrayDeque<List<Photo>>()
 
+    /**
+     * Bumped on every deck mutation the reranker doesn't cause (undo, swipe).
+     * An in-flight rerank captures the value before computing and only applies
+     * its result when the value is unchanged — a stale rerank can never
+     * overwrite a newer undo (or a newer swipe's rerank).
+     */
+    private var deckGeneration = 0L
+
+    /**
+     * Bumped on every session change (album pick, restart, permission flip).
+     * In-flight analysis coroutines capture the value and drop their results
+     * when it moved on — a slow first session can never write over a new one.
+     */
+    private var sessionGeneration = 0L
+
+    /** Handle to the running analysis so a session change can cancel it. */
+    private var analysisJob: Job? = null
+
     private val _uiState = MutableStateFlow(ReviewUiState())
     val uiState: StateFlow<ReviewUiState> = _uiState.asStateFlow()
 
@@ -77,6 +97,8 @@ class ReviewViewModel(
 
     private fun onPermissionsChanged(granted: Boolean) {
         sessionActive = false
+        sessionGeneration++
+        analysisJob?.cancel()
         _uiState.update {
             it.copy(
                 permissionGranted = granted,
@@ -132,6 +154,8 @@ class ReviewViewModel(
     private fun onSelectAlbum(album: Album?) {
         if (_uiState.value.isLoading) return
         sessionActive = true
+        sessionGeneration++
+        analysisJob?.cancel()
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null, selectedAlbum = album) }
             repository.loadPhotos(album?.id)
@@ -169,6 +193,9 @@ class ReviewViewModel(
         }
         val album = _uiState.value.selectedAlbum
         if (_uiState.value.isLoading) return
+        sessionGeneration++
+        analysisJob?.cancel()
+        deckSnapshots.clear()
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             repository.loadPhotos(album?.id)
@@ -198,12 +225,15 @@ class ReviewViewModel(
 
     /**
      * Runs the Rust analyze pipeline over [photos] before the user reaches
-     * the deck: the deck is fully classified when it appears. Errors never
-     * crash the session — the deck loads unclassified instead.
+     * the deck: the deck is fully classified AND junk-ordered when it appears.
+     * Errors never crash the session — the deck loads unclassified instead.
+     * A session change (album pick, restart) cancels and invalidates this
+     * work via [sessionGeneration]; nothing stale is ever written.
      */
     private fun runAnalysis(photos: List<Photo>) {
+        val generation = sessionGeneration
         _uiState.update { it.copy(isAnalyzing = true, analysisProgress = 0, error = null) }
-        viewModelScope.launch {
+        analysisJob = viewModelScope.launch {
             try {
                 val signals = analyzer.analyze(photos) { analyzed, total ->
                     _uiState.update {
@@ -213,37 +243,43 @@ class ReviewViewModel(
                     }
                 }
                 val flagged = analyzer.flagDuplicates(signals)
-                _uiState.update {
-                    it.copy(signals = flagged, isAnalyzing = false, analysisProgress = 100)
+                // Score + sort BEFORE isAnalyzing flips, so NavigateToReview
+                // (below) is only emitted once the deck is in final order.
+                val ordered = photos
+                    .map { photo -> photo to scoreFor(signals = flagged[photo.id]) }
+                    .sortedByDescending { (_, score) -> score }
+                    .map { (photo, _) -> photo }
+                if (generation == sessionGeneration) {
+                    _uiState.update {
+                        it.copy(
+                            signals = flagged,
+                            photos = ordered,
+                            isAnalyzing = false,
+                            analysisProgress = 100,
+                        )
+                    }
                 }
-                orderDeckJunkFirst()
+            } catch (cancellation: CancellationException) {
+                // A newer session replaced this one — its own flow emits
+                // NavigateToReview; nothing stale may be written or shown.
+                throw cancellation
             } catch (throwable: Throwable) {
-                _uiState.update {
-                    it.copy(
-                        signals = emptyMap(),
-                        isAnalyzing = false,
-                        error = throwable.message ?: "Could not classify photos",
-                    )
+                if (generation == sessionGeneration) {
+                    _uiState.update {
+                        it.copy(
+                            signals = emptyMap(),
+                            isAnalyzing = false,
+                            error = throwable.message ?: "Could not classify photos",
+                        )
+                    }
                 }
             } finally {
-                // The user always reaches the deck, classified or not.
-                _oneShots.tryEmit(ReviewOneShot.NavigateToReview)
+                // The user always reaches the deck, classified or not — but
+                // only for the session that is still current.
+                if (generation == sessionGeneration) {
+                    _oneShots.tryEmit(ReviewOneShot.NavigateToReview)
+                }
             }
-        }
-    }
-
-    /**
-     * Junk-first ordering: score every photo via the Rust core (confidence is
-     * a constant until a real classifier exists), sort descending, stable.
-     */
-    private fun orderDeckJunkFirst() {
-        viewModelScope.launch(defaultDispatcher) {
-            val state = _uiState.value
-            val ordered = state.photos
-                .map { photo -> photo to scoreFor(signals = state.signals[photo.id]) }
-                .sortedByDescending { (_, score) -> score }
-                .map { (photo, _) -> photo }
-            _uiState.update { it.copy(photos = ordered) }
         }
     }
 
@@ -275,6 +311,7 @@ class ReviewViewModel(
         // persistent app-bar action instead (see ReviewScreen).
         // Snapshot the exact deck order so undo can restore it verbatim.
         deckSnapshots.addLast(state.photos)
+        deckGeneration++
         _uiState.update {
             it.copy(
                 currentIndex = it.currentIndex + 1,
@@ -292,6 +329,7 @@ class ReviewViewModel(
      * deck as-is (worst case: unpersonalized order, never a crash).
      */
     private fun rerankRemainingDeck() {
+        val generation = deckGeneration
         viewModelScope.launch(defaultDispatcher) {
             try {
                 val state = _uiState.value
@@ -312,6 +350,8 @@ class ReviewViewModel(
                     val orderedById = reranked.mapNotNull { byId[it.toLong()] }
                     orderedById + remaining.filter { photo -> orderedById.none { it.id == photo.id } }
                 }
+                // A newer undo (or swipe) superseded this rerank — drop it.
+                if (generation != deckGeneration) return@launch
                 _uiState.update {
                     it.copy(photos = viewed + ordered)
                 }
@@ -330,6 +370,7 @@ class ReviewViewModel(
         val last = _uiState.value.lastSwipe ?: return
         // Restore the exact deck order captured before the swipe's rerank.
         val snapshot = deckSnapshots.removeLastOrNull() ?: _uiState.value.photos
+        deckGeneration++
         _uiState.update {
             it.copy(
                 photos = snapshot,
@@ -398,6 +439,9 @@ class ReviewViewModel(
 
     private fun restart() {
         sessionActive = false
+        sessionGeneration++
+        analysisJob?.cancel()
+        deckSnapshots.clear()
         _uiState.update {
             it.copy(
                 selectedAlbum = null,
@@ -407,6 +451,7 @@ class ReviewViewModel(
                 deletedIds = emptySet(),
                 swipeHistory = emptyList(),
                 signals = emptyMap(),
+                isAnalyzing = false,
                 deletionState = DeletionState.IDLE,
                 finished = false,
             )

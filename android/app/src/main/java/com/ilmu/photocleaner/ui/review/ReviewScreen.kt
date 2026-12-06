@@ -137,11 +137,9 @@ fun ReviewScreen(
             when {
                 state.isLoading -> CenteredLoading()
                 state.isAnalyzing -> AnalyzingOverlay(progressPercent = state.analysisProgress)
-                state.error != null -> ErrorPanel(
-                    message = state.error,
-                    onRetry = { onEvent(ReviewEvent.ReloadPhotos) },
-                )
-
+                // WHY before error: if photos loaded but classification failed,
+                // the user still reviews the unclassified deck (plan contract),
+                // with the error surfaced by a snackbar — not stuck on retry.
                 state.isDeckEmpty -> DeckFinishedPanel(
                     markedForDeletion = state.deletedIds.size,
                     canUndo = state.canUndo,
@@ -150,10 +148,17 @@ fun ReviewScreen(
                     onFinish = { onEvent(ReviewEvent.FinishReview) },
                 )
 
-                else -> CardStack(
+                state.photos.isNotEmpty() -> CardStack(
                     state = state,
                     onSwiped = { direction -> onEvent(ReviewEvent.Swipe(direction)) },
                 )
+
+                state.error != null -> ErrorPanel(
+                    message = state.error,
+                    onRetry = { onEvent(ReviewEvent.ReloadPhotos) },
+                )
+
+                else -> CenteredLoading()
             }
         }
 

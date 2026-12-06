@@ -266,7 +266,7 @@ class ReviewViewModelTest {
             throw UnsupportedOperationException()
         override fun findDuplicates(hashes: List<ULong>) = emptyList<uniffi.photocleaner.FfiDuplicateGroup>()
         override fun scorePhoto(category: uniffi.photocleaner.Category, confidence: Float, flags: uniffi.photocleaner.FfiFlags) = 0f
-        override fun rerankDeck(
+        override suspend fun rerankDeck(
             photoIds: List<ULong>,
             embeddings: List<List<Float>>,
             kept: List<List<Float>>,

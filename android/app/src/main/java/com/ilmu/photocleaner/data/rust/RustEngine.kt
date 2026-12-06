@@ -15,7 +15,7 @@ interface RustEngine {
     fun analyzeBatch(images: List<FfiGrayImage>, metas: List<FfiPhotoMeta>): List<FfiPhotoAnalysis>
     fun findDuplicates(hashes: List<ULong>): List<FfiDuplicateGroup>
     fun scorePhoto(category: uniffi.photocleaner.Category, confidence: Float, flags: FfiFlags): Float
-    fun rerankDeck(
+    suspend fun rerankDeck(
         photoIds: List<ULong>,
         embeddings: List<List<Float>>,
         kept: List<List<Float>>,
@@ -40,7 +40,7 @@ class UniFfiRustEngine(
         flags: FfiFlags,
     ): Float = coreProvider().scorePhoto(category, confidence, flags)
 
-    override fun rerankDeck(
+    override suspend fun rerankDeck(
         photoIds: List<ULong>,
         embeddings: List<List<Float>>,
         kept: List<List<Float>>,

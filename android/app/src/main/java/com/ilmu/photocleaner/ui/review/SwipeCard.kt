@@ -193,7 +193,8 @@ internal fun BadgeRow(badges: List<String>, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun SwipeBadge(    text: String,
+internal fun SwipeBadge(
+    text: String,
     color: Color,
     alpha: Float,
     rotation: Float,

@@ -149,6 +149,26 @@ class FakePhotoAnalyzerTest {
     }
 
     @Test
+    fun `zero-hash fallback photos are never flagged as duplicates of each other`() = runTest {
+        val core = FakeCore()
+        // Rust groups identical hashes — decode failures all hash 0 and would
+        // be merged; the analyzer must not badge them as duplicates.
+        core.duplicateGroups = listOf(FfiDuplicateGroup(indices = listOf(0u, 1u), exact = true))
+        val analyzer = RustPhotoAnalyzer(FakeThumbnailRepository(emptyMap()), coreProvider = { core })
+        val signals = mapOf(
+            1L to PhotoSignals(1L, 0L, Category.OTHER, Flags(), 0f, 0f, FloatArray(64)),
+            2L to PhotoSignals(2L, 0L, Category.OTHER, Flags(), 0f, 0f, FloatArray(64)),
+            3L to PhotoSignals(3L, 0L, Category.OTHER, Flags(), 0f, 0f, FloatArray(64)),
+        )
+
+        val flagged = analyzer.flagDuplicates(signals)
+
+        assertEquals(Flags(), flagged.getValue(1L).flags)
+        assertEquals(Flags(), flagged.getValue(2L).flags)
+        assertEquals(Flags(), flagged.getValue(3L).flags)
+    }
+
+    @Test
     fun `hashEmbedding maps set bits to 1f and clear bits to -1f`() {
         val core = FakeCore()
         val analyzer = RustPhotoAnalyzer(FakeThumbnailRepository(emptyMap()), coreProvider = { core })

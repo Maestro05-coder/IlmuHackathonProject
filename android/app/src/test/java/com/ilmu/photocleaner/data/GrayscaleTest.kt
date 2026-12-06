@@ -1,9 +1,24 @@
 package com.ilmu.photocleaner.data
 
+import androidx.exifinterface.media.ExifInterface
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class GrayscaleTest {
+
+    @Test
+    fun `exif flips and transposes map to rotation plus mirroring`() {
+        // Front-camera photos typically carry orientation 2 or 4.
+        assertEquals(ExifTransform(0, flipHorizontal = true, flipVertical = false), exifTransformFor(ExifInterface.ORIENTATION_FLIP_HORIZONTAL))
+        assertEquals(ExifTransform(0, flipHorizontal = false, flipVertical = true), exifTransformFor(ExifInterface.ORIENTATION_FLIP_VERTICAL))
+        assertEquals(ExifTransform(90, flipHorizontal = true, flipVertical = false), exifTransformFor(ExifInterface.ORIENTATION_TRANSPOSE))
+        assertEquals(ExifTransform(270, flipHorizontal = true, flipVertical = false), exifTransformFor(ExifInterface.ORIENTATION_TRANSVERSE))
+        assertEquals(ExifTransform(180, flipHorizontal = false, flipVertical = false), exifTransformFor(ExifInterface.ORIENTATION_ROTATE_180))
+        assertEquals(ExifTransform(90, flipHorizontal = false, flipVertical = false), exifTransformFor(ExifInterface.ORIENTATION_ROTATE_90))
+        assertEquals(ExifTransform(270, flipHorizontal = false, flipVertical = false), exifTransformFor(ExifInterface.ORIENTATION_ROTATE_270))
+        assertEquals(ExifTransform(0, flipHorizontal = false, flipVertical = false), exifTransformFor(ExifInterface.ORIENTATION_NORMAL))
+        assertEquals(ExifTransform(0, flipHorizontal = false, flipVertical = false), exifTransformFor(99))
+    }
 
     @Test
     fun `grayscaleBytes converts gray pixels exactly with standard luma weights`() {

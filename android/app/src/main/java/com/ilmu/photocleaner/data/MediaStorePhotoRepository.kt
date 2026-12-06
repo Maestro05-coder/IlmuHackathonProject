@@ -197,8 +197,8 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
         return sample
     }
 
-    /** Applies the EXIF orientation from the source stream, if any. */
-    private fun applyExifRotation(uri: Uri, bitmap: Bitmap): android.graphics.Bitmap {
+    /** Applies the EXIF transform (rotation and/or flip) from the source stream. */
+    private fun applyExifRotation(uri: Uri, bitmap: Bitmap): Bitmap {
         val orientation = resolver.openInputStream(uri)?.use { input ->
             ExifInterface(input).getAttributeInt(
                 ExifInterface.TAG_ORIENTATION,
@@ -206,14 +206,15 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
             )
         } ?: ExifInterface.ORIENTATION_NORMAL
 
-        val rotation = when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-            else -> 0f
+        val transform = exifTransformFor(orientation)
+        if (transform.rotationDegrees == 0 && !transform.flipHorizontal && !transform.flipVertical) {
+            return bitmap
         }
-        if (rotation == 0f) return bitmap
-        val matrix = Matrix().apply { postRotate(rotation) }
+        val matrix = Matrix().apply {
+            postRotate(transform.rotationDegrees.toFloat())
+            if (transform.flipHorizontal) postScale(-1f, 1f)
+            if (transform.flipVertical) postScale(1f, -1f)
+        }
         return Bitmap.createBitmap(
             bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true,
         )
@@ -223,7 +224,8 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
      * Pre-Android-11 path: delete each URI directly. On Android 10, deleting
      * media owned by another app throws [RecoverableSecurityException], whose
      * pending intent we surface for user approval.
-     */    private fun deleteDirectly(uris: List<Uri>): DeletionResult {
+     */
+    private fun deleteDirectly(uris: List<Uri>): DeletionResult {
         var approval: IntentSender? = null
         var allDeleted = true
         for (uri in uris) {

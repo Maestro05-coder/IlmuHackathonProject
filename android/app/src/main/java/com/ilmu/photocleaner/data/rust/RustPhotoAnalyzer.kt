@@ -118,6 +118,9 @@ class RustPhotoAnalyzer(
             if (group.indices.size <= 1) continue
             for (index in group.indices) {
                 val entry = entries[index.toInt()]
+                // WHY: decode failures all hash 0 — Rust merges identical
+                // hashes, so zero-hash photos must never be badged duplicates.
+                if (entry.value.hash == 0L) continue
                 val flags = entry.value.flags
                 updated[entry.key] = entry.value.copy(
                     flags = if (group.exact) {
