@@ -24,3 +24,6 @@ Thumbs.db
 
 # UniFFI generated bindings (never committed, per AGENTS.md)
 rust/bindings/
+
+# Prebuilt Rust native libs (rebuild via scripts/build-rust-android.sh)
+android/app/src/main/jniLibs/
