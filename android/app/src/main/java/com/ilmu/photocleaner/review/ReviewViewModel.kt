@@ -9,7 +9,10 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.ilmu.photocleaner.data.DeletionResult
 import com.ilmu.photocleaner.data.MediaStorePhotoRepository
 import com.ilmu.photocleaner.data.PhotoRepository
+import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
+import com.ilmu.photocleaner.data.rust.RustPhotoAnalyzer
 import com.ilmu.photocleaner.domain.Album
+import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.SwipeDecision
 import com.ilmu.photocleaner.domain.SwipeDirection
 import kotlinx.coroutines.channels.BufferOverflow
@@ -29,6 +32,7 @@ import kotlinx.coroutines.launch
  */
 class ReviewViewModel(
     private val repository: PhotoRepository,
+    private val analyzer: PhotoAnalyzer,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ReviewUiState())
@@ -69,6 +73,7 @@ class ReviewViewModel(
                 keptIds = emptySet(),
                 deletedIds = emptySet(),
                 swipeHistory = emptyList(),
+                signals = emptyMap(),
             )
         }
         if (granted) loadAlbums()
@@ -129,7 +134,7 @@ class ReviewViewModel(
                             finished = false,
                         )
                     }
-                    _oneShots.tryEmit(ReviewOneShot.NavigateToReview)
+                    runAnalysis(photos)
                 }
                 .onFailure { throwable ->
                     _uiState.update {
@@ -164,6 +169,7 @@ class ReviewViewModel(
                             swipeHistory = emptyList(),
                         )
                     }
+                    runAnalysis(photos)
                 }
                 .onFailure { throwable ->
                     _uiState.update {
@@ -173,6 +179,41 @@ class ReviewViewModel(
                         )
                     }
                 }
+        }
+    }
+
+    /**
+     * Runs the Rust analyze pipeline over [photos] before the user reaches
+     * the deck: the deck is fully classified when it appears. Errors never
+     * crash the session — the deck loads unclassified instead.
+     */
+    private fun runAnalysis(photos: List<Photo>) {
+        _uiState.update { it.copy(isAnalyzing = true, analysisProgress = 0, error = null) }
+        viewModelScope.launch {
+            try {
+                val signals = analyzer.analyze(photos) { analyzed, total ->
+                    _uiState.update {
+                        it.copy(
+                            analysisProgress = if (total == 0) 100 else analyzed * 100 / total,
+                        )
+                    }
+                }
+                val flagged = analyzer.flagDuplicates(signals)
+                _uiState.update {
+                    it.copy(signals = flagged, isAnalyzing = false, analysisProgress = 100)
+                }
+            } catch (throwable: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        signals = emptyMap(),
+                        isAnalyzing = false,
+                        error = throwable.message ?: "Could not classify photos",
+                    )
+                }
+            } finally {
+                // The user always reaches the deck, classified or not.
+                _oneShots.tryEmit(ReviewOneShot.NavigateToReview)
+            }
         }
     }
 
@@ -274,6 +315,7 @@ class ReviewViewModel(
                 keptIds = emptySet(),
                 deletedIds = emptySet(),
                 swipeHistory = emptyList(),
+                signals = emptyMap(),
                 deletionState = DeletionState.IDLE,
                 finished = false,
             )
@@ -285,7 +327,10 @@ class ReviewViewModel(
         private const val ONE_SHOT_BUFFER = 16
 
         fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
-            initializer { ReviewViewModel(MediaStorePhotoRepository(application)) }
+            initializer {
+                val repository = MediaStorePhotoRepository(application)
+                ReviewViewModel(repository, RustPhotoAnalyzer(repository))
+            }
         }
     }
 }

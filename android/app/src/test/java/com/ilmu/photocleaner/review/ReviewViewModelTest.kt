@@ -3,8 +3,10 @@ package com.ilmu.photocleaner.review
 import com.ilmu.photocleaner.data.DeletionResult
 import com.ilmu.photocleaner.data.GrayThumbnail
 import com.ilmu.photocleaner.data.PhotoRepository
+import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
+import com.ilmu.photocleaner.domain.PhotoSignals
 import com.ilmu.photocleaner.domain.SwipeDecision
 import com.ilmu.photocleaner.domain.SwipeDirection
 import kotlinx.coroutines.CoroutineScope
@@ -50,7 +52,7 @@ class ReviewViewModelTest {
             albumsResult = Result.success(albums),
             loadResult = Result.success(photos),
         )
-        viewModel = ReviewViewModel(repository)
+        viewModel = ReviewViewModel(repository, InstantAnalyzer)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
         }
@@ -255,5 +257,27 @@ class ReviewViewModelTest {
         override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): GrayThumbnail? = null
 
         override suspend fun hasCameraExif(photo: Photo): Boolean = false
+    }
+
+    /** Analyzer used by the pre-analysis tests: instant, error-free, empty results. */
+    private object InstantAnalyzer : PhotoAnalyzer {
+        override suspend fun analyze(
+            photos: List<Photo>,
+            onProgress: suspend (analyzed: Int, total: Int) -> Unit,
+        ): Map<Long, PhotoSignals> = photos.associate { photo ->
+            photo.id to PhotoSignals(
+                photoId = photo.id,
+                hash = 0L,
+                category = com.ilmu.photocleaner.domain.Category.OTHER,
+                flags = com.ilmu.photocleaner.domain.Flags(),
+                blurScore = 0f,
+                lumaMean = 0f,
+                embedding = FloatArray(64),
+            )
+        }
+
+        override suspend fun flagDuplicates(signals: Map<Long, PhotoSignals>): Map<Long, PhotoSignals> = signals
+
+        override fun hashEmbedding(hash: Long): FloatArray = FloatArray(64)
     }
 }

@@ -26,11 +26,16 @@ data class ReviewUiState(
     val currentIndex: Int = 0,
     val keptIds: Set<Long> = emptySet(),
     val deletedIds: Set<Long> = emptySet(),
-    /**
-     * Every swipe decision this session, oldest first. Undo pops the newest
+    /** Every swipe decision this session, oldest first. Undo pops the newest
      * entry, so mistakes can be stepped back one-by-one.
      */
     val swipeHistory: List<SwipeDecision> = emptyList(),
+    /** Per-photo analysis results from the Rust core, keyed by photo id. */
+    val signals: Map<Long, com.ilmu.photocleaner.domain.PhotoSignals> = emptyMap(),
+    /** True while the analyze pipeline is running (before the deck is shown). */
+    val isAnalyzing: Boolean = false,
+    /** Analysis progress 0–100, shown on the classifying overlay. */
+    val analysisProgress: Int = 0,
     val error: String? = null,
     val deletionState: DeletionState = DeletionState.IDLE,
     val finished: Boolean = false,

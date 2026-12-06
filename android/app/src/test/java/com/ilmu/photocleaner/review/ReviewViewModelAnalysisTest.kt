@@ -1,0 +1,164 @@
+package com.ilmu.photocleaner.review
+
+import com.ilmu.photocleaner.data.PhotoRepository
+import com.ilmu.photocleaner.domain.Album
+import com.ilmu.photocleaner.domain.Category
+import com.ilmu.photocleaner.domain.Flags
+import com.ilmu.photocleaner.domain.Photo
+import com.ilmu.photocleaner.domain.PhotoSignals
+import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/** Fake analyzer: instant signals, optionally throws, records the VM state mid-analysis. */
+private class FakeAnalyzer(
+    private val throwError: Boolean = false,
+) : PhotoAnalyzer {
+    /** Runs inside [PhotoAnalyzer.analyze] before returning — for observing VM state mid-flight. */
+    var duringAnalysis: (() -> Unit)? = null
+    var progressCalls = 0
+
+    override suspend fun analyze(
+        photos: List<Photo>,
+        onProgress: suspend (analyzed: Int, total: Int) -> Unit,
+    ): Map<Long, PhotoSignals> {
+        duringAnalysis?.invoke()
+        if (throwError) throw IllegalStateException("analysis exploded")
+        onProgress(photos.size, photos.size)
+        progressCalls++
+        return photos.associate { photo ->
+            photo.id to PhotoSignals(
+                photoId = photo.id,
+                hash = photo.id,
+                category = Category.SCREENSHOT,
+                flags = Flags(),
+                blurScore = 0f,
+                lumaMean = 128f,
+                embedding = FloatArray(64) { -1f },
+            )
+        }
+    }
+
+    override suspend fun flagDuplicates(signals: Map<Long, PhotoSignals>): Map<Long, PhotoSignals> = signals
+
+    override fun hashEmbedding(hash: Long): FloatArray = FloatArray(64) { -1f }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ReviewViewModelAnalysisTest {
+
+    private val testDispatcher = UnconfinedTestDispatcher()
+    private lateinit var repository: PhotoRepository
+    private lateinit var analyzer: FakeAnalyzer
+    private lateinit var viewModel: ReviewViewModel
+    private val emittedOneShots = mutableListOf<ReviewOneShot>()
+    private var collectJob: Job? = null
+
+    private val photos = listOf(
+        Photo(1L, "content://media/1", 1_000L, "one.jpg", 100L),
+        Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
+    )
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        repository = FakePhotoRepositoryStub(photos)
+        analyzer = FakeAnalyzer()
+        viewModel = ReviewViewModel(repository, analyzer)
+        collectJob = CoroutineScope(testDispatcher).launch {
+            viewModel.oneShots.collect { emittedOneShots += it }
+        }
+    }
+
+    @After
+    fun tearDown() {
+        collectJob?.cancel()
+        Dispatchers.resetMain()
+    }
+
+    private fun startSession() {
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+    }
+
+    @Test
+    fun `after SelectAlbum completes signals is populated and analysis is done`() {
+        startSession()
+
+        val state = viewModel.uiState.value
+        assertTrue(state.signals.isNotEmpty())
+        assertEquals(2, state.signals.size)
+        assertFalse(state.isAnalyzing)
+        assertEquals(100, state.analysisProgress)
+    }
+
+    @Test
+    fun `isAnalyzing is true during analysis and false afterwards`() {
+        var sawDuringAnalysis = false
+        analyzer.duringAnalysis = {
+            sawDuringAnalysis = viewModel.uiState.value.isAnalyzing
+        }
+
+        startSession()
+
+        assertTrue(sawDuringAnalysis)
+        assertFalse(viewModel.uiState.value.isAnalyzing)
+    }
+
+    @Test
+    fun `analyzer error sets error but the deck stays navigable with empty signals`() {
+        analyzer = FakeAnalyzer(throwError = true)
+        viewModel = ReviewViewModel(repository, analyzer)
+        collectJob = CoroutineScope(testDispatcher).launch {
+            viewModel.oneShots.collect { emittedOneShots += it }
+        }
+
+        startSession()
+
+        val state = viewModel.uiState.value
+        assertNotNull(state.error)
+        assertTrue(state.signals.isEmpty())
+        assertFalse(state.isAnalyzing)
+        // Deck still loaded and navigable — photos are present.
+        assertEquals(2, state.photos.size)
+        // The user still reaches the review screen.
+        assertTrue(emittedOneShots.any { it is ReviewOneShot.NavigateToReview })
+    }
+
+    @Test
+    fun `no analyzer error means no error text`() {
+        startSession()
+        assertNull(viewModel.uiState.value.error)
+    }
+}
+
+/** Minimal repository stub loading a fixed photo list. */
+private class FakePhotoRepositoryStub(
+    private val photos: List<Photo>,
+) : PhotoRepository {
+    override suspend fun loadPhotos(albumId: Long?): Result<List<Photo>> = Result.success(photos)
+
+    override suspend fun loadAlbums(): Result<List<Album>> =
+        Result.success(listOf(Album(10L, "Camera", 2, "content://media/1")))
+
+    override suspend fun trashPhotos(photos: List<Photo>) =
+        com.ilmu.photocleaner.data.DeletionResult.Success
+
+    override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int) = null
+
+    override suspend fun hasCameraExif(photo: Photo) = false
+}
