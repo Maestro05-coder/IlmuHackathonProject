@@ -136,6 +136,7 @@ fun ReviewScreen(
         ) {
             when {
                 state.isLoading -> CenteredLoading()
+                state.isAnalyzing -> AnalyzingOverlay(progressPercent = state.analysisProgress)
                 state.error != null -> ErrorPanel(
                     message = state.error,
                     onRetry = { onEvent(ReviewEvent.ReloadPhotos) },
@@ -199,6 +200,24 @@ fun ReviewScreen(
 private fun CenteredLoading() {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator()
+    }
+}
+
+/** Shown while the Rust pipeline classifies the album, before the deck appears. */
+@Composable
+private fun AnalyzingOverlay(progressPercent: Int) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        CircularProgressIndicator()
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "Classifying photos… $progressPercent%",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -281,6 +300,7 @@ private fun CardStack(state: ReviewUiState, onSwiped: (SwipeDirection) -> Unit) 
         }
         SwipeCard(
             photo = current,
+            badges = state.signals[current.id]?.badges().orEmpty(),
             modifier = Modifier.fillMaxSize(),
             onSwiped = { direction, startX, startY ->
                 outgoing = OutgoingSwipe(current, direction, startX, startY)
