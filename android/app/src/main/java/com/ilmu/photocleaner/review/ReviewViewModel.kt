@@ -10,9 +10,14 @@ import com.ilmu.photocleaner.data.DeletionResult
 import com.ilmu.photocleaner.data.MediaStorePhotoRepository
 import com.ilmu.photocleaner.data.PhotoRepository
 import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
+import com.ilmu.photocleaner.data.rust.RustEngine
 import com.ilmu.photocleaner.data.rust.RustPhotoAnalyzer
+import com.ilmu.photocleaner.data.rust.UniFfiRustEngine
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
+import com.ilmu.photocleaner.domain.PhotoSignals
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import com.ilmu.photocleaner.domain.SwipeDecision
 import com.ilmu.photocleaner.domain.SwipeDirection
 import kotlinx.coroutines.channels.BufferOverflow
@@ -24,6 +29,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Drives the review session: swipe decisions, undo, and batched
@@ -33,7 +39,15 @@ import kotlinx.coroutines.launch
 class ReviewViewModel(
     private val repository: PhotoRepository,
     private val analyzer: PhotoAnalyzer,
+    private val engine: RustEngine,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
+
+    /**
+     * Deck order snapshots taken *before* each swipe's rerank. Popped by
+     * undo; one push per swipe keeps it bounded to `swipeHistory.size`.
+     */
+    private val deckSnapshots = ArrayDeque<List<Photo>>()
 
     private val _uiState = MutableStateFlow(ReviewUiState())
     val uiState: StateFlow<ReviewUiState> = _uiState.asStateFlow()
@@ -202,6 +216,7 @@ class ReviewViewModel(
                 _uiState.update {
                     it.copy(signals = flagged, isAnalyzing = false, analysisProgress = 100)
                 }
+                orderDeckJunkFirst()
             } catch (throwable: Throwable) {
                 _uiState.update {
                     it.copy(
@@ -217,12 +232,49 @@ class ReviewViewModel(
         }
     }
 
+    /**
+     * Junk-first ordering: score every photo via the Rust core (confidence is
+     * a constant until a real classifier exists), sort descending, stable.
+     */
+    private fun orderDeckJunkFirst() {
+        viewModelScope.launch(defaultDispatcher) {
+            val state = _uiState.value
+            val ordered = state.photos
+                .map { photo -> photo to scoreFor(signals = state.signals[photo.id]) }
+                .sortedByDescending { (_, score) -> score }
+                .map { (photo, _) -> photo }
+            _uiState.update { it.copy(photos = ordered) }
+        }
+    }
+
+    private fun scoreFor(signals: PhotoSignals?): Float {
+        if (signals == null) return 0f
+        // WHY TODO(clip): 0.5f is a placeholder confidence until a CLIP
+        // classifier replaces the heuristic-only pipeline.
+        return engine.scorePhoto(
+            category = uniffi.photocleaner.Category.valueOf(signals.category.name),
+            confidence = CONFIDENCE_PLACEHOLDER,
+            flags = uniffi.photocleaner.FfiFlags(
+                blurry = signals.flags.blurry,
+                tooDark = signals.flags.tooDark,
+                tooBright = signals.flags.tooBright,
+                duplicate = signals.flags.duplicate,
+                nearDuplicate = signals.flags.nearDuplicate,
+            ),
+        )
+    }
+
+    private fun embeddingFor(signals: PhotoSignals?): List<Float> =
+        analyzer.hashEmbedding(signals?.hash ?: 0L).toList()
+
     private fun onSwipe(direction: SwipeDirection) {
         val state = _uiState.value
         val photo = state.currentPhoto ?: return
         // WHY no snackbar here: a popup after every left swipe overlays the
         // Keep/Delete/Apply buttons for ~4s each, blocking them. Undo is a
         // persistent app-bar action instead (see ReviewScreen).
+        // Snapshot the exact deck order so undo can restore it verbatim.
+        deckSnapshots.addLast(state.photos)
         _uiState.update {
             it.copy(
                 currentIndex = it.currentIndex + 1,
@@ -230,6 +282,42 @@ class ReviewViewModel(
                 deletedIds = if (direction == SwipeDirection.LEFT) it.deletedIds + photo.id else it.deletedIds,
                 swipeHistory = it.swipeHistory + SwipeDecision(photo.id, direction),
             )
+        }
+        rerankRemainingDeck()
+    }
+
+    /**
+     * Feeds every label so far into the Rust reranker and re-orders the
+     * remaining deck. Runs off the main thread; a rerank failure leaves the
+     * deck as-is (worst case: unpersonalized order, never a crash).
+     */
+    private fun rerankRemainingDeck() {
+        viewModelScope.launch(defaultDispatcher) {
+            try {
+                val state = _uiState.value
+                val viewed = state.photos.take(state.currentIndex)
+                val remaining = state.photos.drop(state.currentIndex)
+                if (remaining.isEmpty()) return@launch
+                val ordered = run {
+                    val remainingIds = remaining.map { it.id.toULong() }
+                    val embeddings = remaining.map { embeddingFor(state.signals[it.id]) }
+                    val kept = viewed.filter { it.id in state.keptIds }
+                        .map { embeddingFor(state.signals[it.id]) }
+                    val deleted = viewed.filter { it.id in state.deletedIds }
+                        .map { embeddingFor(state.signals[it.id]) }
+                    val reranked = engine.rerankDeck(remainingIds, embeddings, kept, deleted)
+                    val byId = remaining.associateBy { it.id }
+                    // Trust the engine's order; keep any photos it dropped at
+                    // the end so nothing silently disappears from the deck.
+                    val orderedById = reranked.mapNotNull { byId[it.toLong()] }
+                    orderedById + remaining.filter { photo -> orderedById.none { it.id == photo.id } }
+                }
+                _uiState.update {
+                    it.copy(photos = viewed + ordered)
+                }
+            } catch (_: Throwable) {
+                // Deck stays in its current order.
+            }
         }
     }
 
@@ -240,8 +328,11 @@ class ReviewViewModel(
      */
     private fun undoLastSwipe() {
         val last = _uiState.value.lastSwipe ?: return
+        // Restore the exact deck order captured before the swipe's rerank.
+        val snapshot = deckSnapshots.removeLastOrNull() ?: _uiState.value.photos
         _uiState.update {
             it.copy(
+                photos = snapshot,
                 currentIndex = (it.currentIndex - 1).coerceAtLeast(0),
                 keptIds = it.keptIds - last.photoId,
                 deletedIds = it.deletedIds - last.photoId,
@@ -326,10 +417,17 @@ class ReviewViewModel(
     companion object {
         private const val ONE_SHOT_BUFFER = 16
 
+        // WHY TODO(clip): placeholder confidence — no real classifier yet.
+        private const val CONFIDENCE_PLACEHOLDER = 0.5f
+
         fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val repository = MediaStorePhotoRepository(application)
-                ReviewViewModel(repository, RustPhotoAnalyzer(repository))
+                ReviewViewModel(
+                    repository,
+                    RustPhotoAnalyzer(repository),
+                    UniFfiRustEngine(),
+                )
             }
         }
     }

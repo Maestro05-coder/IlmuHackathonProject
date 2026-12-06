@@ -7,6 +7,7 @@ import com.ilmu.photocleaner.domain.Flags
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
 import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
+import com.ilmu.photocleaner.data.rust.RustEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,6 +24,21 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+
+/** Identity engine: score 0, rerank returns the input order. */
+private object StubEngine : RustEngine {
+    override fun analyzeBatch(images: List<uniffi.photocleaner.FfiGrayImage>, metas: List<uniffi.photocleaner.FfiPhotoMeta>) =
+        throw UnsupportedOperationException()
+    override fun findDuplicates(hashes: List<ULong>) = emptyList<uniffi.photocleaner.FfiDuplicateGroup>()
+    override fun scorePhoto(category: uniffi.photocleaner.Category, confidence: Float, flags: uniffi.photocleaner.FfiFlags) = 0f
+    override fun rerankDeck(
+        photoIds: List<ULong>,
+        embeddings: List<List<Float>>,
+        kept: List<List<Float>>,
+        deleted: List<List<Float>>,
+    ) = photoIds
+    override fun similarity(a: List<Float>, b: List<Float>) = 0f
+}
 
 /** Fake analyzer: instant signals, optionally throws, records the VM state mid-analysis. */
 private class FakeAnalyzer(
@@ -78,7 +94,7 @@ class ReviewViewModelAnalysisTest {
         Dispatchers.setMain(testDispatcher)
         repository = FakePhotoRepositoryStub(photos)
         analyzer = FakeAnalyzer()
-        viewModel = ReviewViewModel(repository, analyzer)
+        viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
         }
@@ -122,7 +138,7 @@ class ReviewViewModelAnalysisTest {
     @Test
     fun `analyzer error sets error but the deck stays navigable with empty signals`() {
         analyzer = FakeAnalyzer(throwError = true)
-        viewModel = ReviewViewModel(repository, analyzer)
+        viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
         }

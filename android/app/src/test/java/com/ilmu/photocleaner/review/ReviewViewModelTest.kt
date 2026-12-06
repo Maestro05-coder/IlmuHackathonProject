@@ -4,6 +4,7 @@ import com.ilmu.photocleaner.data.DeletionResult
 import com.ilmu.photocleaner.data.GrayThumbnail
 import com.ilmu.photocleaner.data.PhotoRepository
 import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
+import com.ilmu.photocleaner.data.rust.RustEngine
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
@@ -52,7 +53,7 @@ class ReviewViewModelTest {
             albumsResult = Result.success(albums),
             loadResult = Result.success(photos),
         )
-        viewModel = ReviewViewModel(repository, InstantAnalyzer)
+        viewModel = ReviewViewModel(repository, InstantAnalyzer, IdentityEngine, defaultDispatcher = testDispatcher)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
         }
@@ -257,6 +258,21 @@ class ReviewViewModelTest {
         override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): GrayThumbnail? = null
 
         override suspend fun hasCameraExif(photo: Photo): Boolean = false
+    }
+
+    /** Identity engine stub: score 0, rerank is a no-op. */
+    private object IdentityEngine : RustEngine {
+        override fun analyzeBatch(images: List<uniffi.photocleaner.FfiGrayImage>, metas: List<uniffi.photocleaner.FfiPhotoMeta>) =
+            throw UnsupportedOperationException()
+        override fun findDuplicates(hashes: List<ULong>) = emptyList<uniffi.photocleaner.FfiDuplicateGroup>()
+        override fun scorePhoto(category: uniffi.photocleaner.Category, confidence: Float, flags: uniffi.photocleaner.FfiFlags) = 0f
+        override fun rerankDeck(
+            photoIds: List<ULong>,
+            embeddings: List<List<Float>>,
+            kept: List<List<Float>>,
+            deleted: List<List<Float>>,
+        ) = photoIds
+        override fun similarity(a: List<Float>, b: List<Float>) = 0f
     }
 
     /** Analyzer used by the pre-analysis tests: instant, error-free, empty results. */
