@@ -181,3 +181,21 @@ docs/             # ADRs, model notes, threshold rationale, benchmarks
    are excluded from all deletion suggestions.
 
 
+
+## Current build state (Dec 2026)
+
+- Work happens on local branch `rust/core-phases`, pushed to GitHub as
+  `rust-additions`. **Never push `main`.**
+  `git push origin rust/core-phases:rust-additions`
+- The Rust core (roadmap phases 0–6) is complete: 72/72 tests, fmt/clippy
+  clean. The `.so` ships in the APK via `scripts/build-rust-android.sh`
+  and the UniFFI/JNA bridge (`data/rust/RustCore.kt`).
+- Active work: executing
+  `docs/superpowers/plans/2026-12-04-rust-review-integration.md`
+  (7 TDD tasks wiring the analyzer into the review flow). Session-handoff
+  notes with env cheat-sheet and refinements:
+  `docs/superpowers/plans/2026-12-06-session-handoff.md`.
+- Kotlin-side rule: the ViewModel is the only caller of `RustEngine`/`Core`.
+  Compose code never touches the bridge.
+- Env: `JAVA_HOME=/home/maestro05/tools/jdk17`,
+  `ANDROID_HOME=/home/maestro05/Android/Sdk`, cargo at `~/.cargo/bin`.
