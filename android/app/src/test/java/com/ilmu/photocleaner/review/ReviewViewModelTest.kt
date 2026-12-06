@@ -1,6 +1,7 @@
 package com.ilmu.photocleaner.review
 
 import com.ilmu.photocleaner.data.DeletionResult
+import com.ilmu.photocleaner.data.GrayThumbnail
 import com.ilmu.photocleaner.data.PhotoRepository
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
@@ -251,7 +252,7 @@ class ReviewViewModelTest {
             return trashResult
         }
 
-        override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): ByteArray? = null
+        override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): GrayThumbnail? = null
 
         override suspend fun hasCameraExif(photo: Photo): Boolean = false
     }

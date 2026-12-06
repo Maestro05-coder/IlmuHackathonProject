@@ -30,3 +30,21 @@ fun grayscaleBytes(
     }
     return out
 }
+
+/**
+ * A decoded grayscale thumbnail with its dimensions, ready for the Rust
+ * core (`FfiGrayImage` needs width/height alongside the row-major pixels).
+ */
+data class GrayThumbnail(
+    val width: Int,
+    val height: Int,
+    val pixels: ByteArray,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is GrayThumbnail) return false
+        return width == other.width && height == other.height && pixels.contentEquals(other.pixels)
+    }
+
+    override fun hashCode(): Int = 31 * (31 * width + height) + pixels.contentHashCode()
+}

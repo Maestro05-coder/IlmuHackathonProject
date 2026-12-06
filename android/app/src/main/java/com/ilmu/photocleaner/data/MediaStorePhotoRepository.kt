@@ -147,7 +147,7 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
             }
         }
 
-    override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): ByteArray? =
+    override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): GrayThumbnail? =
         withContext(Dispatchers.IO) {
             runCatching {
                 val uri = Uri.parse(photo.uri)
@@ -171,7 +171,7 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
                 val stride = w
                 val pixels = IntArray(stride * h)
                 upright.getPixels(pixels, 0, stride, 0, 0, w, h)
-                grayscaleBytes(w, h, stride, pixels)
+                GrayThumbnail(w, h, grayscaleBytes(w, h, stride, pixels))
             }.getOrNull()
         }
 

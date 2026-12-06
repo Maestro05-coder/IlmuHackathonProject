@@ -50,7 +50,7 @@ interface PhotoRepository {
      * longest edge ≤ [maxEdgePx] (default 256 — smaller hurts the dHash,
      * bigger wastes decode time). Returns `null` on decode failure.
      */
-    suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int = 256): ByteArray?
+    suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int = 256): GrayThumbnail?
 
     /**
      * True when the photo carries camera EXIF (i.e. it was shot by a camera,
