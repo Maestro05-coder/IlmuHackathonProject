@@ -7,7 +7,6 @@ package com.ilmu.photocleaner.domain
 enum class Category {
     PEOPLE,
     FOOD,
-    SCREENSHOT,
     MEME,
     DOCUMENT,
     PET,
@@ -82,7 +81,6 @@ data class PhotoSignals(
 private fun Category.badgeLabel(): String = when (this) {
     Category.PEOPLE -> "People"
     Category.FOOD -> "Food"
-    Category.SCREENSHOT -> "Screenshot"
     Category.MEME -> "Meme"
     Category.DOCUMENT -> "Document"
     Category.PET -> "Pet"

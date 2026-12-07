@@ -10,14 +10,14 @@ class PhotoSignalsTest {
         val signals = PhotoSignals(
             photoId = 1L,
             hash = 0x1234L,
-            category = Category.SCREENSHOT,
+            category = Category.OTHER,
             flags = Flags(blurry = false, tooDark = false, tooBright = false, duplicate = true, nearDuplicate = false),
             blurScore = 0.4f,
             lumaMean = 0.5f,
             embedding = FloatArray(64) { 1f },
         )
 
-        assertEquals(listOf("Screenshot", "Duplicate"), signals.badges())
+        assertEquals(listOf("Duplicate"), signals.badges())
     }
 
     @Test

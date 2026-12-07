@@ -63,7 +63,7 @@ private class FakeAnalyzer(
             photo.id to PhotoSignals(
                 photoId = photo.id,
                 hash = photo.id,
-                category = Category.SCREENSHOT,
+                category = Category.OTHER,
                 flags = Flags(),
                 blurScore = 0f,
                 lumaMean = 128f,
@@ -223,5 +223,4 @@ private class FakePhotoRepositoryStub(
 
     override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int) = null
 
-    override suspend fun hasCameraExif(photo: Photo) = false
 }

@@ -35,7 +35,6 @@ private class FakeThumbnailRepository(
     override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): GrayThumbnail? =
         thumbnails[photo.id]
 
-    override suspend fun hasCameraExif(photo: Photo): Boolean = false
 }
 
 /** Fake Rust core: records calls, returns deterministic analyses. */

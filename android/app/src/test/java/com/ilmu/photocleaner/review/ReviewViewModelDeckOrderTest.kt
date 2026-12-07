@@ -30,7 +30,7 @@ import uniffi.photocleaner.FfiPhotoMeta
 import uniffi.photocleaner.FfiGrayImage
 
 /**
- * Fake engine with deterministic scores: SCREENSHOT beats FOOD beats SCENERY;
+ * Fake engine with deterministic scores: MEME beats FOOD beats SCENERY;
  * blurry adds a bump. rerankDeck records labels and is programmable.
  */
 private class FakeEngine : RustEngine {
@@ -51,7 +51,7 @@ private class FakeEngine : RustEngine {
 
     override fun scorePhoto(category: uniffi.photocleaner.Category, confidence: Float, flags: FfiFlags): Float {
         val base = when (category) {
-            uniffi.photocleaner.Category.SCREENSHOT -> 30f
+            uniffi.photocleaner.Category.MEME -> 30f
             uniffi.photocleaner.Category.FOOD -> 20f
             else -> 10f
         }
@@ -112,7 +112,6 @@ private class PhotosRepository(private val photos: List<Photo>) : PhotoRepositor
     override suspend fun trashPhotos(photos: List<Photo>) =
         com.ilmu.photocleaner.data.DeletionResult.Success
     override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int) = null
-    override suspend fun hasCameraExif(photo: Photo) = false
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -122,7 +121,7 @@ class ReviewViewModelDeckOrderTest {
     private lateinit var engine: FakeEngine
     private lateinit var viewModel: ReviewViewModel
 
-    // Photo 1: screenshot + blurry (junkiest). Photo 2: food. Photo 3: scenery.
+    // Photo 1: meme + blurry (junkiest). Photo 2: food. Photo 3: scenery.
     // Delivered deliberately out of junk order to prove the sort.
     private val photos = listOf(
         Photo(3L, "content://media/3", 3_000L, "three.jpg", 300L),
@@ -130,7 +129,7 @@ class ReviewViewModelDeckOrderTest {
         Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
     )
     private val categories = mapOf(
-        1L to Pair(Category.SCREENSHOT, Flags(blurry = true)),
+        1L to Pair(Category.MEME, Flags(blurry = true)),
         2L to Pair(Category.FOOD, Flags()),
         3L to Pair(Category.SCENERY, Flags()),
     )

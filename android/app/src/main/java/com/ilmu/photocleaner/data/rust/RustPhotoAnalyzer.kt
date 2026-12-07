@@ -55,9 +55,6 @@ class RustPhotoAnalyzer(
                     repository.loadGrayscaleThumbnail(photo)?.let { photo to it }
                 }
             }
-            val exifByPhotoId = withContext(Dispatchers.IO) {
-                thumbnails.associate { (photo, _) -> photo.id to repository.hasCameraExif(photo) }
-            }
             val images = thumbnails.map { (_, thumb) ->
                 uniffi.photocleaner.FfiGrayImage(
                     width = thumb.width.toUInt(),
@@ -65,11 +62,10 @@ class RustPhotoAnalyzer(
                     pixels = thumb.pixels,
                 )
             }
-            val metas = thumbnails.map { (photo, thumb) ->
+            val metas = thumbnails.map { (_, thumb) ->
                 uniffi.photocleaner.FfiPhotoMeta(
                     width = thumb.width.toUInt(),
                     height = thumb.height.toUInt(),
-                    hasCameraExif = exifByPhotoId.getValue(photo.id),
                 )
             }
             if (images.isNotEmpty()) {

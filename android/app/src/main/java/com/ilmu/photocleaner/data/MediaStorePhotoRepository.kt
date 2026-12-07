@@ -175,17 +175,6 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
             }.getOrNull()
         }
 
-    override suspend fun hasCameraExif(photo: Photo): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            resolver.openInputStream(Uri.parse(photo.uri))?.use { input ->
-                val exif = ExifInterface(input)
-                // A camera photo always carries Make/Model; generated images don't.
-                !exif.getAttribute(ExifInterface.TAG_MAKE).isNullOrEmpty() ||
-                    !exif.getAttribute(ExifInterface.TAG_MODEL).isNullOrEmpty()
-            } ?: false
-        }.getOrDefault(false)
-    }
-
     /**
      * Pass-2 sample size so the decoded bitmap's longest edge is at most
      * [maxEdgePx] after the nearest power-of-two downsample.

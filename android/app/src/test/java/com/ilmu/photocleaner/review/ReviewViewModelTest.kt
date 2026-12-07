@@ -257,7 +257,6 @@ class ReviewViewModelTest {
 
         override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): GrayThumbnail? = null
 
-        override suspend fun hasCameraExif(photo: Photo): Boolean = false
     }
 
     /** Identity engine stub: score 0, rerank is a no-op. */

@@ -318,7 +318,7 @@ private fun ComingSoonCard() {
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
-                    "Screenshots", "People", "Food", "Memes", "Documents", "Duplicates",
+                    "People", "Food", "Memes", "Documents", "Duplicates",
                 ).forEach { label ->
                     SuggestionChip(onClick = {}, enabled = false, label = { Text(label) })
                 }
