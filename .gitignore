@@ -27,3 +27,4 @@ rust/bindings/
 
 # Prebuilt Rust native libs (rebuild via scripts/build-rust-android.sh)
 android/app/src/main/jniLibs/
+outputs/
