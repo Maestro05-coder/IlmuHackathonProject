@@ -22,7 +22,7 @@ cargo build --release --target x86_64-linux-android
 
 ROOT="$(cd ../.. && pwd)"
 for pair in aarch64-linux-android:arm64-v8a armv7-linux-androideabi:armeabi-v7a x86_64-linux-android:x86_64; do
-    src="../target/${pair%%:*}/release/libphotocleaner.so"
+    src="../target/${pair%%:*}/release/libphotocleaner_core.so"
     dst="$ROOT/android/app/src/main/jniLibs/${pair##*:}"
     mkdir -p "$dst"
     cp "$src" "$dst/"

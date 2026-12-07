@@ -6,6 +6,10 @@ license.workspace = true
 description = "Pure-compute Rust core: hashing, quality scoring, heuristics, duplicates, scoring, rerank, similarity."
 
 [lib]
+# cdylib name must be "photocleaner_core": the generated Kotlin bindings
+# load libphotocleaner_core.so via JNA (crate name "photocleaner-core"
+# sanitizes to "photocleaner_core" in findLibraryName()).
+name = "photocleaner_core"
 crate-type = ["lib", "cdylib"]
 
 [dependencies]
