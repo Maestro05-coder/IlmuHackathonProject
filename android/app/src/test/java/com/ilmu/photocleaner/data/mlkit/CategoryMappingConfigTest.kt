@@ -22,8 +22,16 @@ class CategoryMappingConfigTest {
     }
 
     @Test
+    fun `label at MIN_CONFIDENCE is labeled`() {
+        // Boundary: 0.5 is ML Kit's DEFAULT_OPTIONS floor — every label
+        // the labeler returns already cleared it, so 0.5 admits them all.
+        val result = CategoryMappingConfig.map(listOf("Food" to 0.5f))
+        assertEquals(Category.FOOD, result?.category)
+    }
+
+    @Test
     fun `label below MIN_CONFIDENCE is unlabeled`() {
-        assertNull(CategoryMappingConfig.map(listOf("Food" to 0.5f)))
+        assertNull(CategoryMappingConfig.map(listOf("Food" to 0.45f)))
     }
 
     @Test
