@@ -69,6 +69,13 @@ class ReviewViewModel(
     /** Handle to the running analysis so a session change can cancel it. */
     private var analysisJob: Job? = null
 
+    /**
+     * Whole-gallery background scan. Album entry pauses it (the photos the
+     * user is looking at are analyzed first); it resumes automatically when
+     * the album's analysis lands.
+     */
+    private var scanJob: Job? = null
+
     private val _uiState = MutableStateFlow(ReviewUiState())
     val uiState: StateFlow<ReviewUiState> = _uiState.asStateFlow()
 
@@ -106,6 +113,7 @@ class ReviewViewModel(
         sessionActive = false
         sessionGeneration++
         analysisJob?.cancel()
+        scanJob?.cancel()
         signalsCache.clear()
         _uiState.update {
             it.copy(
@@ -120,7 +128,59 @@ class ReviewViewModel(
                 signals = emptyMap(),
             )
         }
-        if (granted) loadAlbums()
+        if (granted) {
+            loadAlbums()
+            startGalleryScan()
+        }
+    }
+
+    /**
+     * Scans the whole gallery in the background, so any album the user
+     * opens later is already classified. Runs once per session and only
+     * pays for photos not yet in [signalsCache]; album entry pauses it
+     * and [runAnalysis] resumes it when the album's own analysis lands.
+     */
+    private fun startGalleryScan() {
+        if (!_uiState.value.permissionGranted) return
+        scanJob?.cancel()
+        scanJob = viewModelScope.launch {
+            val all = repository.loadPhotos(null).getOrElse { return@launch }
+            val todo = all.filter { it.id !in signalsCache }
+            if (todo.isEmpty()) {
+                _uiState.update { it.copy(isScanning = false, scanProgress = 100) }
+                return@launch
+            }
+            val alreadyDone = all.size - todo.size
+            _uiState.update {
+                it.copy(isScanning = true, scanProgress = alreadyDone * 100 / all.size)
+            }
+            try {
+                val fresh = analyzer.analyze(
+                    photos = todo,
+                    onProgress = { done, _ ->
+                        _uiState.update {
+                            val total = (alreadyDone + done).coerceAtMost(all.size)
+                            it.copy(scanProgress = total * 100 / all.size)
+                        }
+                    },
+                    // Chunk-granular caching: a paused scan never loses
+                    // what it already analyzed.
+                    onPartialResults = { partial -> signalsCache.putAll(partial) },
+                )
+                signalsCache.putAll(fresh)
+                // Gallery-wide duplicate detection (duplicates can pair a
+                // WhatsApp photo with a Camera one).
+                val flagged = analyzer.flagDuplicates(HashMap(signalsCache))
+                signalsCache.clear()
+                signalsCache.putAll(flagged)
+                _uiState.update { it.copy(isScanning = false, scanProgress = 100) }
+            } catch (cancellation: CancellationException) {
+                // Paused or replaced — the resuming run picks up the rest.
+                throw cancellation
+            } catch (throwable: Throwable) {
+                _uiState.update { it.copy(isScanning = false) }
+            }
+        }
     }
 
     /**
@@ -168,6 +228,8 @@ class ReviewViewModel(
         if (!sameAlbum) {
             sessionGeneration++
             analysisJob?.cancel()
+            // Pause the gallery scan: what the user is looking at wins.
+            scanJob?.cancel()
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null, selectedAlbum = album) }
@@ -268,18 +330,24 @@ class ReviewViewModel(
                     )
                 }
             }
+            // Nothing to analyze for the album: the gallery scan continues.
+            startGalleryScan()
             return
         }
         _uiState.update { it.copy(isAnalyzing = true, analysisProgress = 0, error = null) }
         analysisJob = viewModelScope.launch {
             try {
-                val fresh = analyzer.analyze(todo) { analyzed, total ->
-                    _uiState.update {
-                        it.copy(
-                            analysisProgress = if (total == 0) 100 else analyzed * 100 / total,
-                        )
-                    }
-                }
+                val fresh = analyzer.analyze(
+                    photos = todo,
+                    onProgress = { analyzed, total ->
+                        _uiState.update {
+                            it.copy(
+                                analysisProgress = if (total == 0) 100 else analyzed * 100 / total,
+                            )
+                        }
+                    },
+                    onPartialResults = { partial -> signalsCache.putAll(partial) },
+                )
                 signalsCache.putAll(fresh)
                 val combined = photos.associate { it.id to signalsCache.getValue(it.id) }
                 val flagged = analyzer.flagDuplicates(combined)
@@ -310,6 +378,11 @@ class ReviewViewModel(
                         )
                     }
                 }
+            } finally {
+                // The album's needs are met — the gallery scan continues
+                // with whatever remains. Only for the current session: a
+                // superseded run must not race the newer one's flow.
+                if (generation == sessionGeneration) startGalleryScan()
             }
         }
     }
@@ -479,6 +552,7 @@ class ReviewViewModel(
         sessionActive = false
         sessionGeneration++
         analysisJob?.cancel()
+        scanJob?.cancel()
         signalsCache.clear()
         deckSnapshots.clear()
         _uiState.update {
@@ -495,7 +569,10 @@ class ReviewViewModel(
                 finished = false,
             )
         }
-        if (_uiState.value.permissionGranted) loadAlbums()
+        if (_uiState.value.permissionGranted) {
+            loadAlbums()
+            startGalleryScan()
+        }
     }
 
     companion object {

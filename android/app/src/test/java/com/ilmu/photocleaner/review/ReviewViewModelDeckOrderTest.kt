@@ -82,6 +82,7 @@ private class CategoryAnalyzer(
     override suspend fun analyze(
         photos: List<Photo>,
         onProgress: suspend (analyzed: Int, total: Int) -> Unit,
+        onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
     ): Map<Long, PhotoSignals> {
         onProgress(photos.size, photos.size)
         return photos.associate { photo ->

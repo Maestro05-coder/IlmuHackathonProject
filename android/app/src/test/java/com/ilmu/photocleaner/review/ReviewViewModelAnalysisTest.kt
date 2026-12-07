@@ -45,8 +45,7 @@ private object StubEngine : RustEngine {
 private class FakeAnalyzer(
     private val throwError: Boolean = false,
     private val gate: CompletableDeferred<Unit>? = null,
-) : PhotoAnalyzer {
-    /** Runs inside [PhotoAnalyzer.analyze] before returning — for observing VM state mid-flight. */
+) : PhotoAnalyzer {    /** Runs inside [PhotoAnalyzer.analyze] before returning — for observing VM state mid-flight. */
     var duringAnalysis: (() -> Unit)? = null
     var progressCalls = 0
     var analyzeCalls = 0
@@ -54,6 +53,7 @@ private class FakeAnalyzer(
     override suspend fun analyze(
         photos: List<Photo>,
         onProgress: suspend (analyzed: Int, total: Int) -> Unit,
+        onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
     ): Map<Long, PhotoSignals> {
         analyzeCalls++
         gate?.await()
@@ -128,16 +128,21 @@ class ReviewViewModelAnalysisTest {
     }
 
     @Test
-    fun `isAnalyzing is true during analysis and false afterwards`() {
-        var sawDuringAnalysis = false
-        analyzer.duringAnalysis = {
-            sawDuringAnalysis = viewModel.uiState.value.isAnalyzing
+    fun `scan state is visible while scanning and cleared when done`() {
+        val gate = CompletableDeferred<Unit>()
+        analyzer = FakeAnalyzer(gate = gate)
+        viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
+        collectJob = CoroutineScope(testDispatcher).launch {
+            viewModel.oneShots.collect { emittedOneShots += it }
         }
 
-        startSession()
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        // The whole-gallery scan is running and visible in the state.
+        assertTrue(viewModel.uiState.value.isScanning)
 
-        assertTrue(sawDuringAnalysis)
-        assertFalse(viewModel.uiState.value.isAnalyzing)
+        gate.complete(Unit)
+        assertFalse(viewModel.uiState.value.isScanning)
+        assertEquals(100, viewModel.uiState.value.scanProgress)
     }
 
     @Test
@@ -192,8 +197,9 @@ class ReviewViewModelAnalysisTest {
         viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
         gate.complete(Unit)
 
-        // The original job landed exactly once — no restart from scratch.
-        assertEquals(1, analyzer.analyzeCalls)
+        // Two analyze runs total (gallery scan + this album's), and the
+        // re-entry added no third one — no restart from scratch.
+        assertEquals(2, analyzer.analyzeCalls)
         assertTrue(viewModel.uiState.value.signals.isNotEmpty())
         assertFalse(viewModel.uiState.value.isAnalyzing)
     }
@@ -249,6 +255,138 @@ class ReviewViewModelAnalysisTest {
         startSession()
         assertNull(viewModel.uiState.value.error)
     }
+
+    @Test
+    fun `granting permission scans the whole gallery in the background`() {
+        val gallery = listOf(
+            Photo(1L, "content://media/1", 1_000L, "one.jpg", 100L),
+            Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
+            Photo(3L, "content://media/3", 3_000L, "three.jpg", 300L),
+        )
+        val scanAnalyzer = ScanFakeAnalyzer(gated = false)
+        viewModel = ReviewViewModel(
+            ScannableRepository(gallery, albumPhotoIds = listOf(1L, 2L)),
+            scanAnalyzer,
+            StubEngine,
+            defaultDispatcher = testDispatcher,
+        )
+        collectJob = CoroutineScope(testDispatcher).launch {
+            viewModel.oneShots.collect { emittedOneShots += it }
+        }
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+
+        val state = viewModel.uiState.value
+        // The whole gallery was analyzed, scan finished, no UI was blocked.
+        assertEquals(listOf(listOf(1L, 2L, 3L)), scanAnalyzer.batches)
+        assertFalse(state.isScanning)
+        assertEquals(100, state.scanProgress)
+        assertFalse(state.isLoading)
+    }
+
+    @Test
+    fun `entering an album while the scan runs prioritizes its photos then resumes`() {
+        val gallery = listOf(
+            Photo(1L, "content://media/1", 1_000L, "one.jpg", 100L),
+            Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
+            Photo(3L, "content://media/3", 3_000L, "three.jpg", 300L),
+        )
+        val scanAnalyzer = ScanFakeAnalyzer()
+        viewModel = ReviewViewModel(
+            ScannableRepository(gallery, albumPhotoIds = listOf(1L, 2L)),
+            scanAnalyzer,
+            StubEngine,
+            defaultDispatcher = testDispatcher,
+        )
+        collectJob = CoroutineScope(testDispatcher).launch {
+            viewModel.oneShots.collect { emittedOneShots += it }
+        }
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        // Scan of [1,2,3] is suspended mid-flight, having emitted photo 1.
+        assertTrue(viewModel.uiState.value.isScanning)
+
+        // The user enters the album: its uncached photos ([2]) are analyzed
+        // first — the scan is paused, not restarted from zero.
+        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        scanAnalyzer.completeAllGates()
+        assertTrue(emittedOneShots.any { it is ReviewOneShot.NavigateToReview })
+        assertEquals(2, viewModel.uiState.value.signals.size)
+
+        // Album analysis done: the scan resumes with only what remains ([3]).
+        scanAnalyzer.completeAllGates()
+        assertFalse(viewModel.uiState.value.isScanning)
+        assertEquals(listOf(listOf(1L, 2L, 3L), listOf(2L), listOf(3L)), scanAnalyzer.batches)
+    }
+}
+
+/**
+ * Scan-shaped fake: optionally one gate per analyze() call (queued),
+ * records analyzed photo-id batches, and emits the first photo's results
+ * incrementally before suspending — pinning that a paused scan never
+ * loses progress.
+ */
+private class ScanFakeAnalyzer(
+    private val gated: Boolean = true,
+) : PhotoAnalyzer {
+    val batches = mutableListOf<List<Long>>()
+    private val gates = ArrayDeque<CompletableDeferred<Unit>>()
+
+    fun completeAllGates() {
+        while (gates.isNotEmpty()) {
+            gates.removeFirst().complete(Unit)
+        }
+    }
+
+    override suspend fun analyze(
+        photos: List<Photo>,
+        onProgress: suspend (analyzed: Int, total: Int) -> Unit,
+        onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
+    ): Map<Long, PhotoSignals> {
+        batches += photos.map { it.id }
+        val first = photos.firstOrNull()
+        if (first != null) {
+            onPartialResults(mapOf(first.id to signalsFor(first)))
+        }
+        if (gated) {
+            val gate = CompletableDeferred<Unit>()
+            gates.addLast(gate)
+            gate.await()
+        }
+        onProgress(photos.size, photos.size)
+        return photos.associate { it.id to signalsFor(it) }
+    }
+
+    override suspend fun flagDuplicates(signals: Map<Long, PhotoSignals>): Map<Long, PhotoSignals> = signals
+
+    override fun hashEmbedding(hash: Long): FloatArray = FloatArray(64) { -1f }
+
+    private fun signalsFor(photo: Photo) = PhotoSignals(
+        photoId = photo.id,
+        hash = photo.id,
+        category = Category.OTHER,
+        flags = Flags(),
+        blurScore = 0f,
+        lumaMean = 128f,
+        embedding = FloatArray(64) { -1f },
+    )
+}
+
+/** Repository with a gallery/album split: [albumPhotoIds] is album 10's subset. */
+private class ScannableRepository(
+    private val gallery: List<Photo>,
+    private val albumPhotoIds: List<Long>,
+) : PhotoRepository {
+    override suspend fun loadPhotos(albumId: Long?): Result<List<Photo>> =
+        Result.success(if (albumId == 10L) gallery.filter { it.id in albumPhotoIds } else gallery)
+
+    override suspend fun loadAlbums(): Result<List<Album>> =
+        Result.success(listOf(Album(10L, "Camera", albumPhotoIds.size, "content://media/1")))
+
+    override suspend fun trashPhotos(photos: List<Photo>) =
+        com.ilmu.photocleaner.data.DeletionResult.Success
+
+    override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int) = null
 }
 
 /** Minimal repository stub loading a fixed photo list. */

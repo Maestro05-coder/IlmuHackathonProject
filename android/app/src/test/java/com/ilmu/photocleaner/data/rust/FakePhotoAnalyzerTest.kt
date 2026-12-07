@@ -98,9 +98,12 @@ class FakePhotoAnalyzerTest {
         )
         val progress = mutableListOf<Pair<Int, Int>>()
 
-        val signals = analyzer.analyze((1L..250L).map(::photo)) { analyzed, total ->
-            progress += analyzed to total
-        }
+        val signals = analyzer.analyze(
+            photos = (1L..250L).map(::photo),
+            onProgress = { analyzed, total ->
+                progress += analyzed to total
+            },
+        )
 
         assertEquals(250, signals.size)
         // Chunk size 100 → 100, 200, 250; strictly increasing, ends at (250, 250).
@@ -117,7 +120,7 @@ class FakePhotoAnalyzerTest {
             coreProvider = { core },
         )
 
-        val signals = analyzer.analyze(listOf(photo(1L))) { _, _ -> }
+        val signals = analyzer.analyze(photos = listOf(photo(1L)), onProgress = { _, _ -> })
 
         val fallback = signals.getValue(1L)
         assertEquals(0L, fallback.hash)

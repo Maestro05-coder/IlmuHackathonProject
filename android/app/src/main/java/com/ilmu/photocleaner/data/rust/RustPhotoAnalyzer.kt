@@ -19,10 +19,15 @@ typealias CoreProvider = () -> Core
  */
 interface PhotoAnalyzer {
 
-    /** Analyzes [photos], emitting progress after every chunk. */
+    /**
+     * Analyzes [photos], emitting progress after every chunk.
+     * [onPartialResults] delivers each chunk's results as they complete,
+     * so a cancelled run keeps everything analyzed so far.
+     */
     suspend fun analyze(
         photos: List<Photo>,
         onProgress: suspend (analyzed: Int, total: Int) -> Unit,
+        onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit = { _ -> },
     ): Map<Long, PhotoSignals>
 
     /** Duplicate/near-duplicate flags from dHashes; mutates flags in the returned map. */
@@ -45,6 +50,7 @@ class RustPhotoAnalyzer(
     override suspend fun analyze(
         photos: List<Photo>,
         onProgress: suspend (analyzed: Int, total: Int) -> Unit,
+        onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
     ): Map<Long, PhotoSignals> {
         val results = HashMap<Long, PhotoSignals>(photos.size)
         var analyzed = 0
@@ -68,33 +74,37 @@ class RustPhotoAnalyzer(
                     height = thumb.height.toUInt(),
                 )
             }
+            val chunkResults = HashMap<Long, PhotoSignals>(chunk.size)
             if (images.isNotEmpty()) {
                 val analyses = withContext(Dispatchers.Default) {
                     coreProvider().analyzeBatch(images, metas)
                 }
                 thumbnails.forEachIndexed { index, (photo, _) ->
-                    results[photo.id] = signalsFrom(analysis = analyses[index], photoId = photo.id)
+                    chunkResults[photo.id] = signalsFrom(analysis = analyses[index], photoId = photo.id)
                 }
             }
-            // Decode failures still count as analyzed (fallback signals), so
-            // progress reaches (photos.size, photos.size) exactly.
+            // Decode failures in this chunk degrade to fallback signals —
+            // hash 0, no flags, never sent to Rust.
+            for (photo in chunk) {
+                if (photo.id !in chunkResults) {
+                    chunkResults[photo.id] = PhotoSignals(
+                        photoId = photo.id,
+                        hash = 0L,
+                        category = Category.OTHER,
+                        flags = Flags(),
+                        blurScore = 0f,
+                        lumaMean = 0f,
+                        embedding = hashEmbedding(0L),
+                    )
+                }
+            }
+            results.putAll(chunkResults)
+            // Incremental delivery: a cancelled run keeps every finished chunk.
+            onPartialResults(chunkResults)
+            // Progress counts every photo, decoded or not, so it reaches
+            // (photos.size, photos.size) exactly.
             analyzed += chunk.size
             onProgress(analyzed, photos.size)
-        }
-        // Fallback for photos the loader could not decode: hash 0, no flags,
-        // never sent to Rust.
-        for (photo in photos) {
-            if (photo.id !in results) {
-                results[photo.id] = PhotoSignals(
-                    photoId = photo.id,
-                    hash = 0L,
-                    category = Category.OTHER,
-                    flags = Flags(),
-                    blurScore = 0f,
-                    lumaMean = 0f,
-                    embedding = hashEmbedding(0L),
-                )
-            }
         }
         return results
     }

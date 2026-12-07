@@ -36,6 +36,10 @@ data class ReviewUiState(
     val isAnalyzing: Boolean = false,
     /** Analysis progress 0–100, shown on the classifying overlay. */
     val analysisProgress: Int = 0,
+    /** True while the whole-gallery background scan is running. */
+    val isScanning: Boolean = false,
+    /** Whole-gallery scan progress 0–100, shown on the home screen bar. */
+    val scanProgress: Int = 0,
     val error: String? = null,
     val deletionState: DeletionState = DeletionState.IDLE,
     val finished: Boolean = false,

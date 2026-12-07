@@ -92,7 +92,9 @@ class ReviewViewModelTest {
         val state = viewModel.uiState.value
         assertEquals(albums[0], state.selectedAlbum)
         assertEquals(photos, state.photos)
-        assertEquals(10L, repository.requestedAlbumId)
+        // The album's photo load was filtered to the album (the gallery
+        // scan may also have queried with null before/after — expected).
+        assertTrue(repository.requestedAlbumIds.contains(10L))
         assertFalse(state.isLoading)
         assertTrue(emittedOneShots.contains(ReviewOneShot.NavigateToReview))
     }
@@ -103,7 +105,7 @@ class ReviewViewModelTest {
         val state = viewModel.uiState.value
         assertNull(state.selectedAlbum)
         assertEquals(photos, state.photos)
-        assertNull(repository.requestedAlbumId)
+        assertTrue(repository.requestedAlbumIds.contains(null))
         assertTrue(emittedOneShots.contains(ReviewOneShot.NavigateToReview))
     }
 
@@ -239,12 +241,11 @@ class ReviewViewModelTest {
     ) : PhotoRepository {
         var trashed: List<Photo> = emptyList()
 
-        /** Album id of the last loadPhotos call; null = whole gallery. */
-        var requestedAlbumId: Long? = null
-            private set
+        /** Every album id passed to loadPhotos, in order; null = whole gallery. */
+        val requestedAlbumIds = mutableListOf<Long?>()
 
         override suspend fun loadPhotos(albumId: Long?): Result<List<Photo>> {
-            requestedAlbumId = albumId
+            requestedAlbumIds += albumId
             return loadResult
         }
 
@@ -279,6 +280,7 @@ class ReviewViewModelTest {
         override suspend fun analyze(
             photos: List<Photo>,
             onProgress: suspend (analyzed: Int, total: Int) -> Unit,
+            onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
         ): Map<Long, PhotoSignals> = photos.associate { photo ->
             photo.id to PhotoSignals(
                 photoId = photo.id,
