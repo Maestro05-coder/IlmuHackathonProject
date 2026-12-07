@@ -49,41 +49,30 @@ Photo Cleaner flips the interaction. Instead of browsing and selecting, you
 Everything — hashing, scoring, flags, personalization — runs on the device.
 No account, no upload, no network calls with your photos.
 
-## How it's built
+## How the AI works
 
-Kotlin is the platform glue; Rust is the engine for cheap compute; the two
-meet only through UniFFI-generated bindings.
+No server, no magic — a small pipeline of on-device signals and models:
 
-```
-UI (Jetpack Compose)      swipe cards, album picker, progress
-      ↓
-ViewModels (MVVM, UDF)    StateFlow<UiState> in, events out
-      ↓
-Domain (pure Kotlin)      SwipeDecision, ReviewSession, Category, Flags
-      ↓
-Data                      MediaStore (paging, trash), Room cache,
-                           ML Kit (face detection, OCR), Rust FFI bridge
-      ↓
-Rust core (UniFFI)        hashing, blur/darkness scoring, duplicate flags,
-                           junk-first ordering, rerank(), similarity
-```
+- **Spotting near-duplicates.** Every photo gets a *perceptual hash*: a tiny
+  fingerprint of what the image *looks like*, not its bytes. Photos with
+  almost-identical fingerprints are the same photo three times over — the
+  classic burst-shot problem, solved without comparing pixels.
+- **Judging quality.** Blur and darkness are measured directly from image
+  statistics, so the shaky shot and the pitch-dark restaurant photo get
+  flagged before you ever waste a swipe on them.
+- **Knowing what's in a photo.** Each photo is embedded as a vector and
+  compared against text embeddings for categories like *food*, *pet*,
+  *document*, *scenery*. Photos that "mean" the same thing end up close
+  together — so "all my food pics" or "all my receipts" becomes one jump
+  instead of a scroll marathon.
+- **Learning your taste.** Every swipe is a label. Photos similar to ones
+  you deleted move toward the front of the deck; ones like photos you kept
+  sink. The more you swipe, the more the deck leads with junk you'd
+  actually delete.
 
-- **Kotlin + Jetpack Compose** — UI, navigation, MediaStore access, and ML
-  inference (ONNX Runtime Android for CLIP embeddings, ML Kit for faces and
-  OCR) on `Dispatchers.Default`.
-- **Rust core** — perceptual hashing, blur/darkness scoring, duplicate
-  detection, junk-first deck ordering, and `rerank()` personalization.
-  Pure logic, tested with `cargo test`, no Android APIs.
-- **Room cache** — classification results keyed by
-  `(photoId, photoHash, modelVersion)` with embeddings as BLOBs, so an
-  unchanged photo is never re-analyzed.
-- **Heuristics before ML** — cheap signals (hash duplicates, blur, darkness)
-  run before any model inference; the pipeline is designed so inference can
-  move into Rust later without touching call sites.
-
-**Performance target:** a full scan of 5,000 photos in under 60 seconds on
-a mid-range phone (~4-core, Android 12), benchmarked on a fixed fixture set
-per model change and recorded in `docs/`.
+All of it runs on the phone: hashing and scoring in a small Rust core,
+category recognition with on-device ML models, faces and text via ML Kit.
+Photos never leave the device, and nothing is uploaded to train anything.
 
 ## What works today
 
@@ -95,21 +84,12 @@ per model change and recorded in `docs/`.
 - Per-photo quality badges: duplicate / near-duplicate / blurry / too dark /
   too bright
 - Swipe review loop with progress, undo, and swipe-based personalization
-  (`rerank()`)
 - Safe deletion: swipes only mark; "Apply" batches one confirmed,
   trash-first request
 - Fully on-device — photos never leave the phone
 
-## What's next
-
-- Smart albums on the home screen from the flag signals (Duplicates ×N,
-  Blurry ×N, …), then ML categories (Food, People, Documents) — see
-  `docs/superpowers/specs/2026-12-07-smart-albums-design.md`
-- Natural-language search ("food", "receipts") via CLIP text embeddings
-  over cached image embeddings
-- Full architecture plan: [`AGENTS.md`](AGENTS.md)
-- App-level details (features, layout, limitations):
-  [`android/README.md`](android/README.md)
+**Performance target:** a full scan of 5,000 photos in under 60 seconds on
+a mid-range phone.
 
 ## Build & run
 
@@ -133,7 +113,10 @@ cargo fmt --check && cargo clippy && cargo test
 ## Repo layout
 
 ```
-android/   Kotlin + Jetpack Compose app (MVVM, unidirectional data flow)
-rust/      Rust core: hashing, scoring, flags, rerank (UniFFI, never JNI)
-docs/      Design specs, ADRs, benchmarks, licenses
+android/   the app (Kotlin + Jetpack Compose)
+rust/      the analysis core (hashing, scoring, flags, personalization)
+docs/      design specs and notes
 ```
+
+App-level details: [`android/README.md`](android/README.md) ·
+full architecture: [`AGENTS.md`](AGENTS.md)
