@@ -136,7 +136,9 @@ fun ReviewScreen(
         ) {
             when {
                 state.isLoading -> CenteredLoading()
-                state.isAnalyzing -> AnalyzingOverlay(progressPercent = state.analysisProgress)
+                state.isAnalyzing && state.photos.isEmpty() -> AnalyzingOverlay(
+                    progressPercent = state.analysisProgress,
+                )
                 // WHY before error: if photos loaded but classification failed,
                 // the user still reviews the unclassified deck (plan contract),
                 // with the error surfaced by a snackbar — not stuck on retry.
@@ -166,6 +168,12 @@ fun ReviewScreen(
         // overlays the bottom of the screen and blocks the buttons below.
         // Inline, it takes part in layout and can never cover them.
         SnackbarHost(hostState = snackbarHostState)
+
+        // Background scan never blocks swiping: a slim banner while the
+        // Rust pipeline classifies the rest of the album.
+        if (state.isAnalyzing) {
+            ScanBanner(progressPercent = state.analysisProgress)
+        }
 
         DecisionBar(
             canDecide = state.currentPhoto != null,
@@ -222,6 +230,30 @@ private fun AnalyzingOverlay(progressPercent: Int) {
             text = "Classifying photos… $progressPercent%",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * Slim, non-blocking scan indicator shown above the decision bar while
+ * the user is already swiping: never covers the card stack or buttons.
+ */
+@Composable
+private fun ScanBanner(progressPercent: Int) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "Scanning album… $progressPercent%",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LinearProgressIndicator(
+            progress = { progressPercent / 100f },
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
