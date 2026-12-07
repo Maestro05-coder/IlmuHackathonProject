@@ -205,6 +205,55 @@ class ReviewViewModelAnalysisTest {
     }
 
     @Test
+    fun `global scan progress is maintained while entering and switching albums`() {
+        startSession()
+        assertEquals(100, viewModel.uiState.value.scanProgress)
+
+        // Enter albums, back out, switch — the percentage must never reset.
+        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        assertEquals(100, viewModel.uiState.value.scanProgress)
+        viewModel.onEvent(ReviewEvent.Restart)
+        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(20L, "Other", 2, "content://media/2")))
+        assertEquals(100, viewModel.uiState.value.scanProgress)
+    }
+
+    @Test
+    fun `album analysis advances the global progress`() {
+        val gallery = listOf(
+            Photo(1L, "content://media/1", 1_000L, "one.jpg", 100L),
+            Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
+            Photo(3L, "content://media/3", 3_000L, "three.jpg", 300L),
+        )
+        val scanAnalyzer = ScanFakeAnalyzer()
+        viewModel = ReviewViewModel(
+            ScannableRepository(gallery, albumPhotoIds = listOf(1L, 2L)),
+            scanAnalyzer,
+            StubEngine,
+            defaultDispatcher = testDispatcher,
+        )
+        collectJob = CoroutineScope(testDispatcher).launch {
+            viewModel.oneShots.collect { emittedOneShots += it }
+        }
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        // Scan of [1,2,3] suspended mid-flight, photo 1 already cached → 33%.
+        assertTrue(viewModel.uiState.value.isScanning)
+        assertEquals(33, viewModel.uiState.value.scanProgress)
+
+        // Album entry: analysis of [2] grows the shared cache → at least 66%.
+        // (The auto-resumed scan may already have cached more of [3].)
+        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        scanAnalyzer.completeAllGates()
+        assertEquals(2, viewModel.uiState.value.signals.size)
+        assertTrue(viewModel.uiState.value.scanProgress >= 66)
+
+        // The resumed scan finishes the gallery → 100%.
+        scanAnalyzer.completeAllGates()
+        assertEquals(100, viewModel.uiState.value.scanProgress)
+        assertFalse(viewModel.uiState.value.isScanning)
+    }
+
+    @Test
     fun `analyzer error sets error but the deck stays navigable with empty signals`() {
         analyzer = FakeAnalyzer(throwError = true)
         viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)

@@ -76,6 +76,12 @@ class ReviewViewModel(
      */
     private var scanJob: Job? = null
 
+    /**
+     * Total photos in the gallery — the denominator of the ONE global
+     * progress figure, maintained across album navigation (never reset).
+     */
+    private var galleryTotal: Int = 0
+
     private val _uiState = MutableStateFlow(ReviewUiState())
     val uiState: StateFlow<ReviewUiState> = _uiState.asStateFlow()
 
@@ -136,6 +142,14 @@ class ReviewViewModel(
         }
     }
 
+    /** Refreshes the global scan progress from the shared signals cache. */
+    private fun refreshScanProgress() {
+        if (galleryTotal > 0) {
+            val done = signalsCache.size.coerceAtMost(galleryTotal)
+            _uiState.update { it.copy(scanProgress = done * 100 / galleryTotal) }
+        }
+    }
+
     /**
      * Scans the whole gallery in the background, so any album the user
      * opens later is already classified. Runs once per session and only
@@ -147,27 +161,24 @@ class ReviewViewModel(
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             val all = repository.loadPhotos(null).getOrElse { return@launch }
+            if (all.size > galleryTotal) galleryTotal = all.size
+            refreshScanProgress()
             val todo = all.filter { it.id !in signalsCache }
             if (todo.isEmpty()) {
                 _uiState.update { it.copy(isScanning = false, scanProgress = 100) }
                 return@launch
             }
-            val alreadyDone = all.size - todo.size
-            _uiState.update {
-                it.copy(isScanning = true, scanProgress = alreadyDone * 100 / all.size)
-            }
+            _uiState.update { it.copy(isScanning = true) }
             try {
                 val fresh = analyzer.analyze(
                     photos = todo,
-                    onProgress = { done, _ ->
-                        _uiState.update {
-                            val total = (alreadyDone + done).coerceAtMost(all.size)
-                            it.copy(scanProgress = total * 100 / all.size)
-                        }
-                    },
+                    onProgress = { _, _ -> refreshScanProgress() },
                     // Chunk-granular caching: a paused scan never loses
                     // what it already analyzed.
-                    onPartialResults = { partial -> signalsCache.putAll(partial) },
+                    onPartialResults = { partial ->
+                        signalsCache.putAll(partial)
+                        refreshScanProgress()
+                    },
                 )
                 signalsCache.putAll(fresh)
                 // Gallery-wide duplicate detection (duplicates can pair a
@@ -195,6 +206,10 @@ class ReviewViewModel(
             _uiState.update { it.copy(isLoading = true, error = null) }
             repository.loadAlbums()
                 .onSuccess { albums ->
+                    if (albums.sumOf { it.photoCount } > galleryTotal) {
+                        galleryTotal = albums.sumOf { it.photoCount }
+                    }
+                    refreshScanProgress()
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -351,7 +366,10 @@ class ReviewViewModel(
                             )
                         }
                     },
-                    onPartialResults = { partial -> signalsCache.putAll(partial) },
+                    onPartialResults = { partial ->
+                        signalsCache.putAll(partial)
+                        refreshScanProgress()
+                    },
                 )
                 signalsCache.putAll(fresh)
                 val combined = photos.associate { it.id to signalsCache.getValue(it.id) }

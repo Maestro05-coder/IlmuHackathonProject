@@ -77,12 +77,6 @@ fun HomeScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        // Whole-gallery scan progress, always visible at the top — never
-        // blocks the album list or requires entering an album.
-        if (state.isScanning) {
-            GalleryScanBar(progressPercent = state.scanProgress)
-        }
-
         when {
             !permission.granted -> PermissionCard(
                 permanentlyDenied = permission.permanentlyDenied,
@@ -182,6 +176,7 @@ private fun GalleryScanBar(progressPercent: Int) {
         )
     }
 }
+
 
 @Composable
 private fun LoadingCard() {    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
