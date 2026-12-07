@@ -377,4 +377,91 @@ class ReviewViewModelSmartAlbumsTest {
         assertFalse(uiState.isAnalyzing)
         assertNotNull(uiState.error)
     }
+
+    @Test
+    fun `should preserve deck order with different confidence values`() {
+        // Create two sessions with different confidence values
+        val photos = listOf(
+            Photo(1L, "content://media/1", 1_000L, 1_000L, "one.jpg", 100L),
+            Photo(2L, "content://media/2", 2_000L, 2_000L, "two.jpg", 200L),
+            Photo(3L, "content://media/3", 3_000L, 3_000L, "three.jpg", 300L),
+        )
+
+        // Analyzer with 0.8f confidence for all photos
+        val analyzerWithConfidence = object : PhotoAnalyzer {
+            override suspend fun analyze(
+                photos: List<Photo>,
+                onProgress: suspend (analyzed: Int, total: Int) -> Unit,
+                onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
+            ): Map<Long, PhotoSignals> = photos.associate { photo ->
+                photo.id to PhotoSignals(
+                    photoId = photo.id,
+                    hash = 0L,
+                    category = com.ilmu.photocleaner.domain.Category.OTHER,
+                    flags = com.ilmu.photocleaner.domain.Flags(),
+                    blurScore = 0f,
+                    lumaMean = 0f,
+                    embedding = FloatArray(64),
+                    confidence = 0.8f, // All photos have 0.8f confidence
+                )
+            }
+
+            override suspend fun flagDuplicates(signals: Map<Long, PhotoSignals>): Map<Long, PhotoSignals> = signals
+
+            override fun hashEmbedding(hash: Long): FloatArray = FloatArray(64)
+        }
+
+        // Analyzer with 0f confidence for all photos
+        val analyzerWithoutConfidence = object : PhotoAnalyzer {
+            override suspend fun analyze(
+                photos: List<Photo>,
+                onProgress: suspend (analyzed: Int, total: Int) -> Unit,
+                onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
+            ): Map<Long, PhotoSignals> = photos.associate { photo ->
+                photo.id to PhotoSignals(
+                    photoId = photo.id,
+                    hash = 0L,
+                    category = com.ilmu.photocleaner.domain.Category.OTHER,
+                    flags = com.ilmu.photocleaner.domain.Flags(),
+                    blurScore = 0f,
+                    lumaMean = 0f,
+                    embedding = FloatArray(64),
+                    confidence = 0f, // All photos have 0f confidence
+                )
+            }
+
+            override suspend fun flagDuplicates(signals: Map<Long, PhotoSignals>): Map<Long, PhotoSignals> = signals
+
+            override fun hashEmbedding(hash: Long): FloatArray = FloatArray(64)
+        }
+
+        // First session with 0.8f confidence
+        val viewModel1 = ReviewViewModel(
+            ScannableRepository(photos, photos.map { it.id }),
+            analyzerWithConfidence,
+            StubEngine,
+            defaultDispatcher = UnconfinedTestDispatcher(),
+        )
+
+        viewModel1.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel1.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", photos.size, "content://media/1"))))
+        assertEquals(3, viewModel1.uiState.value.photos.size)
+        val orderWithConfidence = viewModel1.uiState.value.photos.map { it.id }
+
+        // Second session with 0f confidence
+        val viewModel2 = ReviewViewModel(
+            ScannableRepository(photos, photos.map { it.id }),
+            analyzerWithoutConfidence,
+            StubEngine,
+            defaultDispatcher = UnconfinedTestDispatcher(),
+        )
+
+        viewModel2.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel2.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", photos.size, "content://media/1"))))
+        assertEquals(3, viewModel2.uiState.value.photos.size)
+        val orderWithoutConfidence = viewModel2.uiState.value.photos.map { it.id }
+
+        // The order should be the same since 0f confidence falls back to CONFIDENCE_PLACEHOLDER
+        assertEquals(orderWithConfidence, orderWithoutConfidence)
+    }
 }

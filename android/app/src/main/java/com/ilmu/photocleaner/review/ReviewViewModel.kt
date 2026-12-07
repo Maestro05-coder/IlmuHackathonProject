@@ -568,6 +568,8 @@ class ReviewViewModel(
         if (signals == null) return 0f
         // Use the ML model confidence when available; fall back to placeholder
         // value when confidence is 0 or when no ML results exist.
+        // WHY TODO(clip): 0.5f is a placeholder confidence until a CLIP classifier 
+        // replaces the heuristic-only pipeline.
         val confidence = signals.confidence.takeIf { it > 0f } ?: CONFIDENCE_PLACEHOLDER
         return engine.scorePhoto(
             category = uniffi.photocleaner.Category.valueOf(signals.category.name),
