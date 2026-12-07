@@ -1,5 +1,6 @@
 package com.ilmu.photocleaner.data.rust
 
+import com.ilmu.photocleaner.data.mapBounded
 import com.ilmu.photocleaner.data.grayscaleBytes
 import com.ilmu.photocleaner.data.mlkit.CategoryClassifier
 import com.ilmu.photocleaner.data.mlkit.LabeledChunkFlow
@@ -84,10 +85,21 @@ class RustPhotoAnalyzer(
             // IO: ONE bounded MediaStore decode per photo — the same
             // thumbnail pixels feed the Rust dHash (via grayscaleBytes)
             // and the labeler. Failures degrade to the fallback below.
-            val thumbnails = withContext(Dispatchers.IO) {
-                chunk.mapNotNull { photo ->
-                    repository.loadRgbThumbnail(photo)?.let { photo to it }
-                }
+            // WHY mapBounded (order-preserving, limit DECODE_CONCURRENCY):
+            // decodes are I/O-bound, so a bounded pool overlaps them —
+            // sequential decodes were a major share of the 4-minutes-per-7%
+            // scan. Order preservation is REQUIRED: analyses[index] below
+            // aligns with thumbnails[index]; loadRgbThumbnail hops to IO
+            // itself, so no dispatcher wrap is needed here.
+            val thumbnails = mapBounded(chunk, DECODE_CONCURRENCY) { photo ->
+                repository.loadRgbThumbnail(photo)?.let { photo to it }
+            }.filterNotNull()
+            // TEMPORARY DIAGNOSTIC — strip once the 256px-confidence
+            // question is settled (tag shared with MlKitCategoryClassifier).
+            // runCatching: JVM unit tests run this method with fakes and
+            // android.util.Log is not mocked there.
+            runCatching {
+                android.util.Log.d("PhotoCleanerScan", "chunk: decoded=${thumbnails.size}/${chunk.size}")
             }
             // WHY stride = width and this exact grayscaleBytes call: it
             // produces byte-identical luma to the pre-merge pipeline, so
@@ -213,6 +225,10 @@ class RustPhotoAnalyzer(
         // WHY 100: handoff refinement — decode in 100-photo batches to bound
         // memory and keep progress updates flowing; do not tune.
         const val CHUNK_SIZE = 100
+        // WHY 4: MediaStore thumbnail decode is I/O-bound; 4 in-flight
+        // decodes saturate a mid-range phone's storage pipeline without
+        // unbounded pixel memory (CHUNK_SIZE caps the rest).
+        const val DECODE_CONCURRENCY = 4
         const val EMBEDDING_DIM = 64
     }
 }

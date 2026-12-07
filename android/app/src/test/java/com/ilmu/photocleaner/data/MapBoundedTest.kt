@@ -1,4 +1,4 @@
-package com.ilmu.photocleaner.data.mlkit
+package com.ilmu.photocleaner.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
