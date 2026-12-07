@@ -1,7 +1,11 @@
 //! Personalization: re-order the review deck from keep/delete swipe
-//! labels. First implementation: label-centroid similarity blend.
+//! labels. Deleted labels are clustered into distinct runs; a candidate
+//! scores against the best-matching cluster centroid, so separate junk
+//! runs do not blend into one average. Kept labels stay one centroid.
 
-use crate::config::{RERANK_DELETED_WEIGHT, RERANK_KEPT_WEIGHT};
+use crate::config::{
+    RERANK_DELETED_WEIGHT, RERANK_KEPT_WEIGHT, RERANK_LABEL_CLUSTER_SIMILARITY_THRESHOLD,
+};
 use crate::error::CoreError;
 use crate::similarity::cosine_similarity;
 
@@ -21,10 +25,14 @@ pub struct Labels {
 
 /// Re-order candidate photo ids, junk-most-like-deleted first.
 ///
-/// Score = RERANK_DELETED_WEIGHT · sim(candidate, deleted-centroid)
-///       − RERANK_KEPT_WEIGHT · sim(candidate, kept-centroid).
-/// Stable sort: candidates with equal score keep their original relative
-/// order, so with no labels the deck is unchanged.
+/// Score = RERANK_DELETED_WEIGHT · max_c sim(candidate, centroid_c)
+///       − RERANK_KEPT_WEIGHT · sim(candidate, kept-centroid),
+///
+/// where `centroid_c` ranges over clusters of the deleted labels (see
+/// [`deleted_centroids`]). Stable sort: candidates with equal score keep
+/// their original relative order, so with no labels the deck is
+/// unchanged; when all deletes form one cluster the score equals the
+/// single-centroid blend.
 pub fn rerank(candidates: &[Candidate], labels: &Labels) -> Result<Vec<u64>, CoreError> {
     let dim = candidates.first().map_or(0, |c| c.embedding.len());
     let centroid = |set: &[Vec<f32>]| -> Result<Option<Vec<f32>>, CoreError> {
@@ -47,7 +55,7 @@ pub fn rerank(candidates: &[Candidate], labels: &Labels) -> Result<Vec<u64>, Cor
         Ok(Some(sum.iter().map(|s| s / n).collect()))
     };
 
-    let deleted = centroid(&labels.deleted)?;
+    let deleted = deleted_centroids(labels, dim)?;
     let kept = centroid(&labels.kept)?;
 
     // (index, score) pairs; stable sort keeps original order on ties.
@@ -56,8 +64,14 @@ pub fn rerank(candidates: &[Candidate], labels: &Labels) -> Result<Vec<u64>, Cor
         .enumerate()
         .map(|(i, c)| {
             let mut s = 0.0;
-            if let Some(d) = &deleted {
-                s += RERANK_DELETED_WEIGHT * cosine_similarity(&c.embedding, d)?;
+            if !deleted.is_empty() {
+                let best = deleted
+                    .iter()
+                    .map(|d| cosine_similarity(&c.embedding, d))
+                    .collect::<Result<Vec<f32>, CoreError>>()?
+                    .into_iter()
+                    .fold(f32::NEG_INFINITY, f32::max);
+                s += RERANK_DELETED_WEIGHT * best;
             }
             if let Some(k) = &kept {
                 s -= RERANK_KEPT_WEIGHT * cosine_similarity(&c.embedding, k)?;
@@ -70,6 +84,74 @@ pub fn rerank(candidates: &[Candidate], labels: &Labels) -> Result<Vec<u64>, Cor
     Ok(scored
         .into_iter()
         .map(|(i, _)| candidates[i].photo_id)
+        .collect())
+}
+
+/// One mean centroid per cluster of deleted labels.
+///
+/// Two labels join the same cluster when their cosine similarity is at
+/// least [`RERANK_LABEL_CLUSTER_SIMILARITY_THRESHOLD`] (union-find over
+/// label indices, as in `duplicates.rs`), so distinct junk runs stay
+/// distinct instead of blending into one average. Centroids are returned
+/// in first-occurrence order; an empty label set yields no centroids.
+fn deleted_centroids(labels: &Labels, dim: usize) -> Result<Vec<Vec<f32>>, CoreError> {
+    if labels.deleted.is_empty() {
+        return Ok(Vec::new());
+    }
+    for e in &labels.deleted {
+        if e.len() != dim {
+            return Err(CoreError::DimensionMismatch {
+                expected: dim,
+                actual: e.len(),
+            });
+        }
+    }
+
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]]; // path halving
+            x = parent[x];
+        }
+        x
+    }
+
+    let n = labels.deleted.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let similar = cosine_similarity(&labels.deleted[i], &labels.deleted[j])?
+                >= RERANK_LABEL_CLUSTER_SIMILARITY_THRESHOLD;
+            if similar {
+                let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+                if ri != rj {
+                    parent[rj] = ri;
+                }
+            }
+        }
+    }
+
+    // Sum (and count) per cluster, keyed by root, in first-seen order.
+    let mut cluster_roots: Vec<usize> = Vec::new();
+    let mut sums: Vec<(usize, Vec<f32>)> = Vec::new();
+    for (idx, e) in labels.deleted.iter().enumerate() {
+        let root = find(&mut parent, idx);
+        let ci = match cluster_roots.iter().position(|r| *r == root) {
+            Some(ci) => ci,
+            None => {
+                cluster_roots.push(root);
+                sums.push((0, vec![0.0f32; dim]));
+                cluster_roots.len() - 1
+            }
+        };
+        sums[ci].0 += 1;
+        for (s, x) in sums[ci].1.iter_mut().zip(e) {
+            *s += x;
+        }
+    }
+
+    Ok(sums
+        .into_iter()
+        .map(|(count, sum)| sum.iter().map(|s| s / count as f32).collect())
         .collect())
 }
 
@@ -181,5 +263,50 @@ mod tests {
             deleted: vec![vec![1.0, 1.0]],
         };
         assert_eq!(rerank(&cands, &labels).unwrap(), vec![1, 2]);
+    }
+
+    #[test]
+    fn minority_cluster_lookalike_outranks_blended_match() {
+        // Two deletes point [1,0], one points [0,1]: two clusters. X is a
+        // minority-cluster lookalike, Y leans majority but is not pure.
+        // Old blended centroid ([2/3,1/3]) ranked Y first; max-over-clusters
+        // must rank X first.
+        let cands = vec![cand(1, &[0.0, 1.0]), cand(2, &[3.0, 1.0])];
+        let labels = Labels {
+            kept: vec![],
+            deleted: vec![vec![1.0, 0.0], vec![1.0, 0.0], vec![0.0, 1.0]],
+        };
+        let out = rerank(&cands, &labels).unwrap();
+        assert_eq!(out, vec![1, 2]);
+    }
+
+    #[test]
+    fn single_cluster_equals_old_behavior() {
+        // All deletes within the cluster threshold: one cluster, one centroid,
+        // same ranking as the old global centroid.
+        let cands = vec![cand(1, &[1.0, 0.0]), cand(2, &[0.0, 1.0])];
+        let labels = Labels {
+            kept: vec![],
+            deleted: vec![vec![2.0, 0.0], vec![3.0, 0.0]],
+        };
+        assert_eq!(rerank(&cands, &labels).unwrap(), vec![1, 2]);
+    }
+
+    #[test]
+    fn singleton_clusters_are_deterministic() {
+        // Three mutually dissimilar deletes (three singleton clusters in
+        // 3-d space): no panic, deterministic, stable on ties.
+        let cands = vec![cand(1, &[1.0, 0.0, 0.0]), cand(2, &[0.0, 1.0, 0.0])];
+        let labels = Labels {
+            kept: vec![],
+            deleted: vec![
+                vec![1.0, 0.0, 0.0],
+                vec![0.0, 1.0, 0.0],
+                vec![0.0, 0.0, 1.0],
+            ],
+        };
+        let a = rerank(&cands, &labels).unwrap();
+        let b = rerank(&cands, &labels).unwrap();
+        assert_eq!(a, b);
     }
 }

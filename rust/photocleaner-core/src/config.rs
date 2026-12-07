@@ -103,3 +103,12 @@ pub const RERANK_DELETED_WEIGHT: f32 = 1.0;
 /// WHY: below the deleted weight so one bad keep can't bury the whole
 /// deck, but large enough to push treasured-photo lookalikes down.
 pub const RERANK_KEPT_WEIGHT: f32 = 0.5;
+
+/// Minimum cosine similarity at which two deleted-label embeddings join
+/// the same rerank cluster.
+///
+/// WHY: in today's ±1 dHash embeddings this is Hamming ≤ 8 of 64 bits —
+/// deliberately tighter than the near-duplicate badge (Hamming ≤ 10) so
+/// a scoring cluster means "confidently the same run". Re-justify
+/// against CLIP distributions when semantic embeddings land.
+pub const RERANK_LABEL_CLUSTER_SIMILARITY_THRESHOLD: f32 = 0.75;
