@@ -78,6 +78,13 @@ class ReviewViewModel(
     )
     val oneShots: SharedFlow<ReviewOneShot> = _oneShots.asSharedFlow()
 
+    /**
+     * Signals by photo id, kept for the whole session (until permission
+     * change or restart). Re-entering an album only analyzes photos not
+     * yet classified — the back-out-and-return flow never restarts from 0.
+     */
+    private val signalsCache = HashMap<Long, PhotoSignals>()
+
     /** True while a review session is (or was) active, i.e. an album was selected. */
     private var sessionActive = false
 
@@ -99,6 +106,7 @@ class ReviewViewModel(
         sessionActive = false
         sessionGeneration++
         analysisJob?.cancel()
+        signalsCache.clear()
         _uiState.update {
             it.copy(
                 permissionGranted = granted,
@@ -153,9 +161,14 @@ class ReviewViewModel(
 
     private fun onSelectAlbum(album: Album?) {
         if (_uiState.value.isLoading) return
+        // Re-entering the same album: keep any in-flight classification
+        // running instead of cancelling it — no restart-from-zero friction.
+        val sameAlbum = sessionActive && album?.id == _uiState.value.selectedAlbum?.id
         sessionActive = true
-        sessionGeneration++
-        analysisJob?.cancel()
+        if (!sameAlbum) {
+            sessionGeneration++
+            analysisJob?.cancel()
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null, selectedAlbum = album) }
             repository.loadPhotos(album?.id)
@@ -172,7 +185,10 @@ class ReviewViewModel(
                             finished = false,
                         )
                     }
-                    runAnalysis(photos)
+                    // If an analysis for this same album is still running,
+                    // it will land and reorder the deck itself.
+                    val analysisRunning = sameAlbum && analysisJob?.isActive == true
+                    if (!analysisRunning) runAnalysis(photos)
                     // The user enters the deck immediately; classification
                     // finishes in the background (see runAnalysis).
                     _oneShots.tryEmit(ReviewOneShot.NavigateToReview)
@@ -227,32 +243,49 @@ class ReviewViewModel(
     }
 
     /**
-     * Runs the Rust analyze pipeline over [photos] in the background: the
-     * user enters the deck immediately (navigation happens on album pick)
-     * and the deck is re-ordered junk-first when classification lands.
-     * Errors never crash the session — the deck loads unclassified instead.
-     * A session change (album pick, restart) cancels and invalidates this
-     * work via [sessionGeneration]; nothing stale is ever written.
+     * Runs the Rust analyze pipeline over the photos not yet classified
+     * (in-session [signalsCache]) in the background: the user swipes
+     * immediately, and the deck is re-ordered junk-first when the results
+     * land. Re-entering an album only pays for new photos. Errors never
+     * crash the session — the deck loads unclassified instead. A session
+     * change cancels and invalidates this work via [sessionGeneration];
+     * nothing stale is ever written.
      */
     private fun runAnalysis(photos: List<Photo>) {
         val generation = sessionGeneration
+        val todo = photos.filter { it.id !in signalsCache }
+        if (todo.isEmpty()) {
+            // Everything cached: apply ordering directly, no Rust work.
+            val signals = photos.associate { it.id to signalsCache.getValue(it.id) }
+            val ordered = orderDeck(photos, signals)
+            if (generation == sessionGeneration) {
+                _uiState.update {
+                    it.copy(
+                        signals = signals,
+                        photos = ordered,
+                        isAnalyzing = false,
+                        analysisProgress = 100,
+                    )
+                }
+            }
+            return
+        }
         _uiState.update { it.copy(isAnalyzing = true, analysisProgress = 0, error = null) }
         analysisJob = viewModelScope.launch {
             try {
-                val signals = analyzer.analyze(photos) { analyzed, total ->
+                val fresh = analyzer.analyze(todo) { analyzed, total ->
                     _uiState.update {
                         it.copy(
                             analysisProgress = if (total == 0) 100 else analyzed * 100 / total,
                         )
                     }
                 }
-                val flagged = analyzer.flagDuplicates(signals)
-                // Score + sort BEFORE isAnalyzing flips, so NavigateToReview
-                // (below) is only emitted once the deck is in final order.
-                val ordered = photos
-                    .map { photo -> photo to scoreFor(signals = flagged[photo.id]) }
-                    .sortedByDescending { (_, score) -> score }
-                    .map { (photo, _) -> photo }
+                signalsCache.putAll(fresh)
+                val combined = photos.associate { it.id to signalsCache.getValue(it.id) }
+                val flagged = analyzer.flagDuplicates(combined)
+                // Score + sort before isAnalyzing flips, so the deck lands
+                // in its final junk-first order in one recomposition.
+                val ordered = orderDeck(photos, flagged)
                 if (generation == sessionGeneration) {
                     _uiState.update {
                         it.copy(
@@ -280,6 +313,13 @@ class ReviewViewModel(
             }
         }
     }
+
+    /** Junk-first deck order for [photos] given per-photo [signals]. */
+    private fun orderDeck(photos: List<Photo>, signals: Map<Long, PhotoSignals>): List<Photo> =
+        photos
+            .map { photo -> photo to scoreFor(signals = signals[photo.id]) }
+            .sortedByDescending { (_, score) -> score }
+            .map { (photo, _) -> photo }
 
     private fun scoreFor(signals: PhotoSignals?): Float {
         if (signals == null) return 0f
@@ -439,6 +479,7 @@ class ReviewViewModel(
         sessionActive = false
         sessionGeneration++
         analysisJob?.cancel()
+        signalsCache.clear()
         deckSnapshots.clear()
         _uiState.update {
             it.copy(

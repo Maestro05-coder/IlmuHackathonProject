@@ -49,11 +49,13 @@ private class FakeAnalyzer(
     /** Runs inside [PhotoAnalyzer.analyze] before returning — for observing VM state mid-flight. */
     var duringAnalysis: (() -> Unit)? = null
     var progressCalls = 0
+    var analyzeCalls = 0
 
     override suspend fun analyze(
         photos: List<Photo>,
         onProgress: suspend (analyzed: Int, total: Int) -> Unit,
     ): Map<Long, PhotoSignals> {
+        analyzeCalls++
         gate?.await()
         duringAnalysis?.invoke()
         if (throwError) throw IllegalStateException("analysis exploded")
@@ -154,6 +156,46 @@ class ReviewViewModelAnalysisTest {
         assertTrue(viewModel.uiState.value.isAnalyzing)
         assertTrue(emittedOneShots.any { it is ReviewOneShot.NavigateToReview })
         gate.complete(Unit)
+    }
+
+    @Test
+    fun `re-entering the same album skips re-analysis of classified photos`() {
+        startSession()
+        val firstCalls = analyzer.analyzeCalls
+        val firstProgress = analyzer.progressCalls
+        assertTrue(firstProgress > 0)
+
+        // Go back out and pick the same album again.
+        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+
+        assertEquals(firstCalls, analyzer.analyzeCalls)
+        val state = viewModel.uiState.value
+        assertEquals(2, state.signals.size)
+        assertFalse(state.isAnalyzing)
+        assertTrue(emittedOneShots.count { it is ReviewOneShot.NavigateToReview } >= 2)
+    }
+
+    @Test
+    fun `re-entering the same album mid-analysis lets the in-flight job finish`() {
+        val gate = CompletableDeferred<Unit>()
+        analyzer = FakeAnalyzer(gate = gate)
+        viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
+        collectJob = CoroutineScope(testDispatcher).launch {
+            viewModel.oneShots.collect { emittedOneShots += it }
+        }
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        assertTrue(viewModel.uiState.value.isAnalyzing)
+
+        // Back out and re-enter while classification is still running.
+        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        gate.complete(Unit)
+
+        // The original job landed exactly once — no restart from scratch.
+        assertEquals(1, analyzer.analyzeCalls)
+        assertTrue(viewModel.uiState.value.signals.isNotEmpty())
+        assertFalse(viewModel.uiState.value.isAnalyzing)
     }
 
     @Test
