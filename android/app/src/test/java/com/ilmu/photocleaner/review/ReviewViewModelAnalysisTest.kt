@@ -307,8 +307,10 @@ class ReviewViewModelAnalysisTest {
         assertTrue(viewModel.uiState.value.isScanning)
 
         // The user enters the album: its uncached photos ([2]) are analyzed
-        // first — the scan is paused, not restarted from zero.
+        // first — the scan is paused (and shown as paused), not restarted
+        // from zero.
         viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        assertFalse(viewModel.uiState.value.isScanning)
         scanAnalyzer.completeAllGates()
         assertTrue(emittedOneShots.any { it is ReviewOneShot.NavigateToReview })
         assertEquals(2, viewModel.uiState.value.signals.size)

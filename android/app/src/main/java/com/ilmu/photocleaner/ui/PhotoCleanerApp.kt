@@ -58,6 +58,17 @@ fun PhotoCleanerApp() {
         viewModel.onEvent(ReviewEvent.PermissionsChanged(permission.granted))
     }
 
+    // With media access granted, ask (Android 13+) for notification access
+    // so the scan's background progress notification is visible.
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(permission.granted) {
+        if (permission.granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     // Whole-gallery scan drives the foreground service: while scanning,
     // keep the process alive outside the app with a live progress
     // notification; when done, tear it down. Starts only while the app is

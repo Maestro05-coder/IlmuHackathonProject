@@ -126,6 +126,8 @@ class ReviewViewModel(
                 deletedIds = emptySet(),
                 swipeHistory = emptyList(),
                 signals = emptyMap(),
+                isScanning = false,
+                scanProgress = 0,
             )
         }
         if (granted) {
@@ -229,7 +231,10 @@ class ReviewViewModel(
             sessionGeneration++
             analysisJob?.cancel()
             // Pause the gallery scan: what the user is looking at wins.
+            // The bar hides while paused; the scan resumes from the cache
+            // once the album's analysis lands.
             scanJob?.cancel()
+            _uiState.update { it.copy(isScanning = false) }
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null, selectedAlbum = album) }
@@ -565,6 +570,8 @@ class ReviewViewModel(
                 swipeHistory = emptyList(),
                 signals = emptyMap(),
                 isAnalyzing = false,
+                isScanning = false,
+                scanProgress = 0,
                 deletionState = DeletionState.IDLE,
                 finished = false,
             )

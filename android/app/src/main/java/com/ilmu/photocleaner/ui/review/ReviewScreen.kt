@@ -173,9 +173,9 @@ fun ReviewScreen(
         // Rust pipeline classifies. Album analysis first; otherwise the
         // whole-gallery scan keeps the user posted on total progress.
         if (state.isAnalyzing) {
-            ScanBanner(label = "Scanning album… $state.analysisProgress%", progressPercent = state.analysisProgress)
+            ScanBanner(label = "Scanning album… ${state.analysisProgress}%", progressPercent = state.analysisProgress)
         } else if (state.isScanning) {
-            ScanBanner(label = "Scanning gallery… $state.scanProgress%", progressPercent = state.scanProgress)
+            ScanBanner(label = "Scanning gallery… ${state.scanProgress}%", progressPercent = state.scanProgress)
         }
 
         DecisionBar(
