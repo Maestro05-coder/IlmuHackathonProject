@@ -33,7 +33,6 @@ private class FlagsFakeAnalyzer(
     private val duplicateIds: Set<Long> = emptySet(),
     private val gate: CompletableDeferred<Unit>? = null,
 ) : PhotoAnalyzer {
-    var flagDuplicatesCalls = 0
 
     override suspend fun analyze(
         photos: List<Photo>,
@@ -48,7 +47,6 @@ private class FlagsFakeAnalyzer(
     }
 
     override suspend fun flagDuplicates(signals: Map<Long, PhotoSignals>): Map<Long, PhotoSignals> {
-        flagDuplicatesCalls++
         return signals.mapValues { (id, s) ->
             if (id in duplicateIds) s.copy(flags = s.flags.copy(duplicate = true)) else s
         }
@@ -318,6 +316,8 @@ class ReviewViewModelSmartAlbumsTest {
         assertEquals(listOf(1L, 3L), uiState.photos.map { it.id })
         assertEquals(0, uiState.currentIndex)
         assertFalse(uiState.isScanning)
+        // Assert that the signals cache contains the appended photo (id 3)
+        assertNotNull(uiState.signals[3L])
     }
 
     @Test

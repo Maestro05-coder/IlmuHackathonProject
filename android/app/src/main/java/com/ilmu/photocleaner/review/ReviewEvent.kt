@@ -14,8 +14,8 @@ sealed interface ReviewEvent {
     data object ReloadPhotos : ReviewEvent
 
     /**
-     * The user picked an album (or the whole gallery with `null`) on the home
-     * screen; load its photos and start a review session for it.
+     * The user picked an album, a flag smart album, or the whole gallery (`null`)
+     * on the home screen; load its photos and start a review session for it.
      */
     data class SelectScope(val scope: ReviewScope?) : ReviewEvent
 

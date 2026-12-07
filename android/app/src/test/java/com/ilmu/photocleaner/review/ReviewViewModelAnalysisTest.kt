@@ -118,7 +118,7 @@ class ReviewViewModelAnalysisTest {
     }
 
     @Test
-    fun `after SelectAlbum completes signals is populated and analysis is done`() {
+    fun `after SelectScope completes signals is populated and analysis is done`() {
         startSession()
 
         val state = viewModel.uiState.value

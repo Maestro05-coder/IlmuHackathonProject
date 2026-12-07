@@ -187,7 +187,7 @@ class ReviewViewModel(
      * shuffle photos under their thumb and break undo snapshots. New photos
      * join the end in junk-first order among themselves. Known accepted
      * limitation: an undo after an append restores a snapshot without the
-     * appended photos (they return on the next scan refresh).
+     * appended photos. Re-entering the smart album restores them to the deck.
      */
     private fun refreshFlagDeck() {
         val state = _uiState.value
@@ -255,7 +255,9 @@ class ReviewViewModel(
                 _uiState.update { it.copy(isScanning = false, scanProgress = 100) }
                 // The final cache replace doesn't route through
                 // refreshScanProgress — refresh the counts here so the
-                // completion flags land in one recomposition.
+                // completion flags are updated. This triggers two StateFlow
+                // emissions: one for the scan progress completion, and one
+                // for the smart albums count refresh.
                 refreshSmartAlbums()
             } catch (cancellation: CancellationException) {
                 // Paused or replaced — the resuming run picks up the rest.
