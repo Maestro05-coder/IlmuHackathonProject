@@ -77,6 +77,7 @@ private fun photo(id: Long) = Photo(
     id = id,
     uri = "content://$id",
     dateTakenMillis = 0L,
+    dateModifiedMillis = 0L,
     displayName = "p$id.jpg",
     sizeBytes = 1L,
 )

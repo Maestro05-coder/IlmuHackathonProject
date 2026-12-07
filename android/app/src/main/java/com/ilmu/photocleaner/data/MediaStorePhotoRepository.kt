@@ -34,6 +34,7 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
                     MediaStore.Images.Media.DISPLAY_NAME,
                     MediaStore.Images.Media.DATE_TAKEN,
                     MediaStore.Images.Media.DATE_ADDED,
+                    MediaStore.Images.Media.DATE_MODIFIED,
                     MediaStore.Images.Media.SIZE,
                 )
                 // WHY: filter by BUCKET_ID in the query rather than in memory —
@@ -52,6 +53,7 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
                     val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
                     val dateTakenColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
                     val dateAddedColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+                    val dateModifiedColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
                     val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
                     while (cursor.moveToNext()) {
                         val id = cursor.getLong(idColumn)
@@ -67,6 +69,8 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
                                     cursor.getLong(dateAddedColumn) * MILLIS_PER_SECOND
                                 else -> cursor.getLong(dateTakenColumn)
                             },
+                            // DATE_MODIFIED is in seconds, convert to milliseconds.
+                            dateModifiedMillis = cursor.getLong(dateModifiedColumn) * MILLIS_PER_SECOND,
                             displayName = cursor.getString(nameColumn),
                             sizeBytes = cursor.getLong(sizeColumn),
                         )

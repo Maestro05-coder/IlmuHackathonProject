@@ -37,6 +37,7 @@ data class PhotoSignals(
     val blurScore: Float,
     val lumaMean: Float,
     val embedding: FloatArray,
+    val confidence: Float = 0f,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -47,7 +48,8 @@ data class PhotoSignals(
             flags == other.flags &&
             blurScore == other.blurScore &&
             lumaMean == other.lumaMean &&
-            embedding.contentEquals(other.embedding)
+            embedding.contentEquals(other.embedding) &&
+            confidence == other.confidence
     }
 
     override fun hashCode(): Int {
@@ -58,6 +60,7 @@ data class PhotoSignals(
         result = 31 * result + blurScore.hashCode()
         result = 31 * result + lumaMean.hashCode()
         result = 31 * result + embedding.contentHashCode()
+        result = 31 * result + confidence.hashCode()
         return result
     }
 

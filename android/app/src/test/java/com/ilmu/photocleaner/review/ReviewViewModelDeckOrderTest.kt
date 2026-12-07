@@ -126,9 +126,9 @@ class ReviewViewModelDeckOrderTest {
     // Photo 1: meme + blurry (junkiest). Photo 2: food. Photo 3: scenery.
     // Delivered deliberately out of junk order to prove the sort.
     private val photos = listOf(
-        Photo(3L, "content://media/3", 3_000L, "three.jpg", 300L),
-        Photo(1L, "content://media/1", 1_000L, "one.jpg", 100L),
-        Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
+        Photo(3L, "content://media/3", 3_000L, 3_000L, "three.jpg", 300L),
+        Photo(1L, "content://media/1", 1_000L, 1_000L, "one.jpg", 100L),
+        Photo(2L, "content://media/2", 2_000L, 2_000L, "two.jpg", 200L),
     )
     private val categories = mapOf(
         1L to Pair(Category.MEME, Flags(blurry = true)),

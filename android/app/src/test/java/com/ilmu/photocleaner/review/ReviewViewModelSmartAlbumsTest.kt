@@ -123,9 +123,9 @@ class ReviewViewModelSmartAlbumsTest {
     private lateinit var viewModel: ReviewViewModel
 
     private val gallery = listOf(
-        Photo(1L, "content://media/1", 1_000L, "one.jpg", 100L),
-        Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
-        Photo(3L, "content://media/3", 3_000L, "three.jpg", 300L),
+        Photo(1L, "content://media/1", 1_000L, 1_000L, "one.jpg", 100L),
+        Photo(2L, "content://media/2", 2_000L, 2_000L, "two.jpg", 200L),
+        Photo(3L, "content://media/3", 3_000L, 3_000L, "three.jpg", 300L),
     )
 
     @Before

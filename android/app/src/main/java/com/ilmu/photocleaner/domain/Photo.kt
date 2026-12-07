@@ -10,6 +10,8 @@ data class Photo(
     val uri: String,
     /** When the photo was taken (falls back to date-added for e.g. screenshots). */
     val dateTakenMillis: Long,
+    /** When the photo was last modified (for ML persistence). */
+    val dateModifiedMillis: Long,
     val displayName: String?,
     val sizeBytes: Long,
 )

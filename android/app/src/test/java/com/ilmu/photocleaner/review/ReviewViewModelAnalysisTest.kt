@@ -91,8 +91,8 @@ class ReviewViewModelAnalysisTest {
     private var collectJob: Job? = null
 
     private val photos = listOf(
-        Photo(1L, "content://media/1", 1_000L, "one.jpg", 100L),
-        Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
+        Photo(1L, "content://media/1", 1_000L, 1_100L, "one.jpg", 100L),
+        Photo(2L, "content://media/2", 2_000L, 2_100L, "two.jpg", 200L),
     )
 
     @Before
@@ -221,9 +221,9 @@ class ReviewViewModelAnalysisTest {
     @Test
     fun `album analysis advances the global progress`() {
         val gallery = listOf(
-            Photo(1L, "content://media/1", 1_000L, "one.jpg", 100L),
-            Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
-            Photo(3L, "content://media/3", 3_000L, "three.jpg", 300L),
+            Photo(1L, "content://media/1", 1_000L, 1_001L, "one.jpg", 100L),
+            Photo(2L, "content://media/2", 2_000L, 2_001L, "two.jpg", 200L),
+            Photo(3L, "content://media/3", 3_000L, 3_001L, "three.jpg", 300L),
         )
         val scanAnalyzer = ScanFakeAnalyzer()
         viewModel = ReviewViewModel(
@@ -309,9 +309,9 @@ class ReviewViewModelAnalysisTest {
     @Test
     fun `granting permission scans the whole gallery in the background`() {
         val gallery = listOf(
-            Photo(1L, "content://media/1", 1_000L, "one.jpg", 100L),
-            Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
-            Photo(3L, "content://media/3", 3_000L, "three.jpg", 300L),
+            Photo(1L, "content://media/1", 1_000L, 1_001L, "one.jpg", 100L),
+            Photo(2L, "content://media/2", 2_000L, 2_001L, "two.jpg", 200L),
+            Photo(3L, "content://media/3", 3_000L, 3_001L, "three.jpg", 300L),
         )
         val scanAnalyzer = ScanFakeAnalyzer(gated = false)
         viewModel = ReviewViewModel(
@@ -337,9 +337,9 @@ class ReviewViewModelAnalysisTest {
     @Test
     fun `entering an album while the scan runs prioritizes its photos then resumes`() {
         val gallery = listOf(
-            Photo(1L, "content://media/1", 1_000L, "one.jpg", 100L),
-            Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
-            Photo(3L, "content://media/3", 3_000L, "three.jpg", 300L),
+            Photo(1L, "content://media/1", 1_000L, 1_001L, "one.jpg", 100L),
+            Photo(2L, "content://media/2", 2_000L, 2_001L, "two.jpg", 200L),
+            Photo(3L, "content://media/3", 3_000L, 3_001L, "three.jpg", 300L),
         )
         val scanAnalyzer = ScanFakeAnalyzer()
         viewModel = ReviewViewModel(
