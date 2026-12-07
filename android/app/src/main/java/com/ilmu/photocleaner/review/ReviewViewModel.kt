@@ -86,6 +86,13 @@ class ReviewViewModel(
      */
     private var galleryTotal: Int = 0
 
+    /**
+     * The gallery photo list a flag deck filters from; null outside flag
+     * sessions. The flag scope never pauses the gallery scan — the deck is
+     * fed by exactly what the scan is still producing.
+     */
+    private var flagScopeGallery: List<Photo>? = null
+
     private val _uiState = MutableStateFlow(ReviewUiState())
     val uiState: StateFlow<ReviewUiState> = _uiState.asStateFlow()
 
@@ -125,6 +132,7 @@ class ReviewViewModel(
         analysisJob?.cancel()
         scanJob?.cancel()
         signalsCache.clear()
+        flagScopeGallery = null
         _uiState.update {
             it.copy(
                 permissionGranted = granted,
@@ -272,11 +280,53 @@ class ReviewViewModel(
         when (scope) {
             ReviewScope.Gallery -> onSelectAlbum(null)
             is ReviewScope.Album -> onSelectAlbum(scope.album)
-            is ReviewScope.Flag -> {
-                // Flag case routes through the gallery path for now
-                onSelectAlbum(null)
-            }
+            is ReviewScope.Flag -> onSelectFlagScope(scope.flag)
             null -> onSelectAlbum(null)
+        }
+    }
+
+    /**
+     * Builds the deck from the photos the scan has already flagged — the
+     * smart-album entry point. The user enters immediately; photos flagged
+     * later land via the still-running gallery scan.
+     */
+    private fun onSelectFlagScope(flag: SmartAlbumFlag) {
+        if (_uiState.value.isLoading) return
+        sessionActive = true
+        sessionGeneration++
+        analysisJob?.cancel() // a stale album analysis must never write into this session
+        // WHY no scanJob.cancel: album entry pauses the scan because the album
+        // needs *different* photos first; a flag deck needs exactly what the
+        // scan is still producing — it must keep running (Task 5 appends).
+        flagScopeGallery = null
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null, selectedScope = ReviewScope.Flag(flag)) }
+            repository.loadPhotos(null)
+                .onSuccess { gallery ->
+                    flagScopeGallery = gallery
+                    val deck = gallery.filter { photo -> signalsCache[photo.id]?.flags?.has(flag) == true }
+                    val signals = deck.mapNotNull { photo -> signalsCache[photo.id]?.let { photo.id to it } }.toMap()
+                    _uiState.update {
+                        it.copy(
+                            // WHY isAnalyzing = false: the flag path never runs
+                            // runAnalysis, and a cancelled album analysis
+                            // rethrows without resetting it — a session
+                            // switching here mid-analysis would otherwise keep
+                            // the scan overlay and foreground service stuck on.
+                            isLoading = false, isAnalyzing = false,
+                            photos = orderDeck(deck, signals), signals = signals,
+                            currentIndex = 0, keptIds = emptySet(), deletedIds = emptySet(),
+                            swipeHistory = emptyList(), deletionState = DeletionState.IDLE, finished = false,
+                        )
+                    }
+                    if (gallery.any { it.id !in signalsCache } && scanJob?.isActive != true) startGalleryScan()
+                    _oneShots.tryEmit(ReviewOneShot.NavigateToReview)
+                }
+                .onFailure { throwable ->
+                    _uiState.update {
+                        it.copy(isLoading = false, error = throwable.message ?: "Could not load photos")
+                    }
+                }
         }
     }
 
@@ -340,12 +390,14 @@ class ReviewViewModel(
             loadAlbums()
             return
         }
-        val album = _uiState.value.selectedScope?.let { 
-            when (it) {
-                is ReviewScope.Album -> it.album
-                else -> null
-            }
+        val scope = _uiState.value.selectedScope
+        // Flag scope: full rebuild through the flag path — same reset
+        // semantics the other scopes get on reload.
+        if (scope is ReviewScope.Flag) {
+            onSelectFlagScope(scope.flag)
+            return
         }
+        val album = (scope as? ReviewScope.Album)?.album
         if (_uiState.value.isLoading) return
         sessionGeneration++
         analysisJob?.cancel()
@@ -634,6 +686,7 @@ class ReviewViewModel(
         analysisJob?.cancel()
         scanJob?.cancel()
         signalsCache.clear()
+        flagScopeGallery = null
         deckSnapshots.clear()
         _uiState.update {
             it.copy(

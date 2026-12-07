@@ -8,6 +8,7 @@ import com.ilmu.photocleaner.domain.Category
 import com.ilmu.photocleaner.domain.Flags
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
+import com.ilmu.photocleaner.domain.ReviewScope
 import com.ilmu.photocleaner.domain.SmartAlbumFlag
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -211,5 +212,89 @@ class ReviewViewModelSmartAlbumsTest {
         assertTrue(states.any { it.smartAlbums.isEmpty() })
         // And the restarted scan repopulates the counts from scratch.
         assertEquals(1, count(SmartAlbumFlag.BLURRY))
+    }
+
+    @Test
+    fun `entering a flag scope builds the deck from flagged photos only`() {
+        viewModel = createViewModel(
+            FlagsFakeAnalyzer(
+                flagsByPhotoId = mapOf(
+                    1L to Flags(blurry = true),
+                    2L to Flags(),
+                    3L to Flags(blurry = true),
+                ),
+            )
+        )
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Flag(SmartAlbumFlag.BLURRY)))
+
+        val uiState = viewModel.uiState.value
+        assertEquals(listOf(1L, 3L), uiState.photos.map { it.id })
+        assertEquals(setOf(1L, 3L), uiState.signals.keys)
+        assertEquals("Blurry", uiState.reviewScopeName)
+        assertTrue(emittedOneShots.contains(ReviewOneShot.NavigateToReview))
+    }
+
+    @Test
+    fun `entering a flag scope keeps the gallery scan running`() {
+        val gate = CompletableDeferred<Unit>()
+        viewModel = createViewModel(
+            FlagsFakeAnalyzer(
+                flagsByPhotoId = mapOf(
+                    1L to Flags(blurry = true),
+                    3L to Flags(blurry = true),
+                ),
+                gate = gate,
+            )
+        )
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Flag(SmartAlbumFlag.BLURRY)))
+
+        // The scan is the flag deck's feed — entering the scope must not
+        // pause it (album entry does).
+        assertTrue(viewModel.uiState.value.isScanning)
+        // Only photo 1 is classified (delivered incrementally) and blurry.
+        assertEquals(listOf(1L), viewModel.uiState.value.photos.map { it.id })
+
+        gate.complete(Unit)
+
+        // The scan ran to completion alongside the flag session.
+        assertFalse(viewModel.uiState.value.isScanning)
+    }
+
+    @Test
+    fun `flag scope with zero matches yields an empty navigable deck`() {
+        viewModel = createViewModel(FlagsFakeAnalyzer(flagsByPhotoId = emptyMap()))
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Flag(SmartAlbumFlag.BLURRY)))
+
+        val uiState = viewModel.uiState.value
+        assertTrue(uiState.photos.isEmpty())
+        assertEquals(null, uiState.error)
+        assertTrue(emittedOneShots.contains(ReviewOneShot.NavigateToReview))
+    }
+
+    @Test
+    fun `switching from an album to a flag scope discards the stale album analysis`() {
+        val gate = CompletableDeferred<Unit>()
+        viewModel = createViewModel(FlagsFakeAnalyzer(flagsByPhotoId = emptyMap(), gate = gate))
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(
+            ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", 2, "content://media/1")))
+        )
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Flag(SmartAlbumFlag.BLURRY)))
+
+        // Release the suspended album analysis: it must not resurrect
+        // isAnalyzing or write into the flag session.
+        gate.complete(Unit)
+
+        val uiState = viewModel.uiState.value
+        assertFalse(uiState.isAnalyzing)
+        assertEquals("Blurry", uiState.reviewScopeName)
+        assertEquals(null, uiState.error)
     }
 }
