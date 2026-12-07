@@ -81,7 +81,12 @@ data class PhotoSignals(
     }
 }
 
-private fun Category.badgeLabel(): String = when (this) {
+/**
+ * User-facing badge label for a category ("Food", "People", …). Public:
+ * [CategorySmartAlbum.label] and [ReviewScope.Category.displayName] share
+ * this single mapping so the two never drift.
+ */
+fun Category.badgeLabel(): String = when (this) {
     Category.PEOPLE -> "People"
     Category.FOOD -> "Food"
     Category.MEME -> "Meme"

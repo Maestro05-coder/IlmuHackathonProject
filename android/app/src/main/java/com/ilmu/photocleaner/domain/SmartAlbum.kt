@@ -22,6 +22,34 @@ data class SmartAlbum(
 )
 
 /**
+ * The ML categories that get their own smart-album row, in home-screen
+ * display order. WHY not [Category.entries]: the home screen leads with
+ * the junk-heavy categories (Food first) — see the smart-albums design;
+ * MEME is deferred and OTHER is "no category", so neither is an album.
+ */
+val SmartAlbumCategories: List<Category> = listOf(
+    Category.FOOD,
+    Category.PEOPLE,
+    Category.DOCUMENT,
+    Category.PET,
+    Category.SCENERY,
+)
+
+/**
+ * A smart album derived from a labeled ML category: one [Category] plus
+ * the number of photos currently labeled with it. A sibling of [SmartAlbum]
+ * rather than a reshaped version — the flag albums' (flag, photoCount)
+ * shape is pinned by the Phase 0 home screen.
+ */
+data class CategorySmartAlbum(
+    val category: Category,
+    val photoCount: Int,
+) {
+    /** User-facing row label ("Food ×120" on the home screen). */
+    val label: String get() = category.badgeLabel()
+}
+
+/**
  * True when [Flags] carries the given smart album [flag].
  */
 fun Flags.has(flag: SmartAlbumFlag): Boolean = when (flag) {

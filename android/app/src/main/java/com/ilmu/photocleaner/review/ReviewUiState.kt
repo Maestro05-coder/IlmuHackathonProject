@@ -1,10 +1,12 @@
 package com.ilmu.photocleaner.review
 
 import com.ilmu.photocleaner.domain.Album
+import com.ilmu.photocleaner.domain.CategorySmartAlbum
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.ReviewScope
 import com.ilmu.photocleaner.domain.SmartAlbum
 import com.ilmu.photocleaner.domain.SwipeDecision
+import com.ilmu.photocleaner.domain.badgeLabel
 
 /** Progress of the batch deletion request. */
 enum class DeletionState {
@@ -47,6 +49,11 @@ data class ReviewUiState(
      * possibly 0. Home screen renders this.
      */
     val smartAlbums: List<SmartAlbum> = emptyList(),
+    /** Category smart-album groups (Food, People, …) with live counts from
+     * labeled signals only — always all five album categories in display
+     * order once populated, counts possibly 0. Home screen renders this.
+     */
+    val categorySmartAlbums: List<CategorySmartAlbum> = emptyList(),
     val error: String? = null,
     val deletionState: DeletionState = DeletionState.IDLE,
     val finished: Boolean = false,
@@ -67,6 +74,7 @@ data class ReviewUiState(
             is ReviewScope.Album -> selectedScope.album.displayName
             is ReviewScope.Gallery -> "All photos"
             is ReviewScope.Flag -> selectedScope.flag.label
+            is ReviewScope.Category -> selectedScope.category.badgeLabel()
             null -> "All photos"
         }
 

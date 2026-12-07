@@ -19,11 +19,14 @@ import com.ilmu.photocleaner.data.rust.RustEngine
 import com.ilmu.photocleaner.data.rust.RustPhotoAnalyzer
 import com.ilmu.photocleaner.data.rust.UniFfiRustEngine
 import com.ilmu.photocleaner.domain.Album
+import com.ilmu.photocleaner.domain.Category
+import com.ilmu.photocleaner.domain.CategorySmartAlbum
 import com.ilmu.photocleaner.domain.Flags
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
 import com.ilmu.photocleaner.domain.ReviewScope
 import com.ilmu.photocleaner.domain.SmartAlbum
+import com.ilmu.photocleaner.domain.SmartAlbumCategories
 import com.ilmu.photocleaner.domain.SmartAlbumFlag
 import com.ilmu.photocleaner.domain.has
 import kotlinx.coroutines.CancellationException
@@ -94,11 +97,12 @@ class ReviewViewModel(
     private var galleryTotal: Int = 0
 
     /**
-     * The gallery photo list a flag deck filters from; null outside flag
-     * sessions. The flag scope never pauses the gallery scan — the deck is
-     * fed by exactly what the scan is still producing.
+     * The gallery photo list a smart deck (flag or category scope) filters
+     * from; null outside smart-album sessions. Smart scopes never pause the
+     * gallery scan — the deck is fed by exactly what the scan is still
+     * producing.
      */
-    private var flagScopeGallery: List<Photo>? = null
+    private var smartScopeGallery: List<Photo>? = null
 
     private val _uiState = MutableStateFlow(ReviewUiState())
     val uiState: StateFlow<ReviewUiState> = _uiState.asStateFlow()
@@ -158,7 +162,7 @@ class ReviewViewModel(
         signalsCache.clear()
         persistedFlags.clear()
         unlabeledIds.clear()
-        flagScopeGallery = null
+        smartScopeGallery = null
         _uiState.update {
             it.copy(
                 permissionGranted = granted,
@@ -173,6 +177,7 @@ class ReviewViewModel(
                 isScanning = false,
                 scanProgress = 0,
                 smartAlbums = emptyList(),
+                categorySmartAlbums = emptyList(),
             )
         }
         if (granted) {
@@ -198,15 +203,33 @@ class ReviewViewModel(
             it.copy(
                 smartAlbums = SmartAlbumFlag.entries.map { flag ->
                     SmartAlbum(flag, signalsCache.values.count { s -> s.flags.has(flag) })
-                }
+                },
+                categorySmartAlbums = SmartAlbumCategories.map { category ->
+                    // WHY confidence > 0f: 0f means "unlabeled" (no ML label
+                    // yet — such rows are OTHER by convention) — only photos
+                    // the labeler actually classified count toward a
+                    // category album.
+                    CategorySmartAlbum(
+                        category,
+                        signalsCache.values.count { s -> s.category == category && s.confidence > 0f },
+                    )
+                },
             )
         }
-        refreshFlagDeck()
+        refreshSmartDeck()
+    }
+
+    /** The category predicate a [ReviewScope.Category] session filters by. */
+    private fun categoryPredicate(category: Category): (Long) -> Boolean = { id ->
+        // WHY confidence > 0f: unlabeled rows are OTHER/0f and never match —
+        // a category field without a label is not a category yet.
+        signalsCache[id]?.let { it.category == category && it.confidence > 0f } == true
     }
 
     /**
-     * Appends newly flagged photos to the end of an active flag deck — the
-     * growth path while the gallery scan keeps running behind a flag session.
+     * Appends newly matching photos to the end of an active smart deck (flag
+     * OR category scope) — the growth path while the gallery scan keeps
+     * running behind a smart-album session.
      *
      * WHY append-only instead of a full reorder: the user is mid-deck
      * (swipes, undo snapshots, in-flight rerank); a full reorder would
@@ -215,15 +238,17 @@ class ReviewViewModel(
      * limitation: an undo after an append restores a snapshot without the
      * appended photos. Re-entering the smart album restores them to the deck.
      */
-    private fun refreshFlagDeck() {
+    private fun refreshSmartDeck() {
         val state = _uiState.value
-        val scope = state.selectedScope as? ReviewScope.Flag ?: return
-        val gallery = flagScopeGallery ?: return
+        val matches: (Long) -> Boolean = when (val scope = state.selectedScope) {
+            is ReviewScope.Flag -> { id -> signalsCache[id]?.flags?.has(scope.flag) == true }
+            is ReviewScope.Category -> categoryPredicate(scope.category)
+            else -> null
+        } ?: return
+        val gallery = smartScopeGallery ?: return
         if (!sessionActive || state.isLoading) return
         val inDeck = state.photos.mapTo(HashSet()) { it.id }
-        val fresh = gallery.filter { photo ->
-            photo.id !in inDeck && signalsCache[photo.id]?.flags?.has(scope.flag) == true
-        }
+        val fresh = gallery.filter { photo -> photo.id !in inDeck && matches(photo.id) }
         if (fresh.isEmpty()) return
         val freshSignals = fresh.mapNotNull { photo -> signalsCache[photo.id]?.let { photo.id to it } }.toMap()
         // Bump before the update: any in-flight rerank holds a snapshot
@@ -447,34 +472,36 @@ class ReviewViewModel(
             ReviewScope.Gallery -> onSelectAlbum(null)
             is ReviewScope.Album -> onSelectAlbum(scope.album)
             is ReviewScope.Flag -> onSelectFlagScope(scope.flag)
+            is ReviewScope.Category -> onSelectCategoryScope(scope.category)
             null -> onSelectAlbum(null)
         }
     }
 
     /**
-     * Builds the deck from the photos the scan has already flagged — the
-     * smart-album entry point. The user enters immediately; photos flagged
-     * later land via the still-running gallery scan.
+     * Builds the deck from the photos the scan has already matched — the
+     * smart-album entry point (flag or category). The user enters
+     * immediately; photos matched later land via the still-running gallery
+     * scan.
      */
-    private fun onSelectFlagScope(flag: SmartAlbumFlag) {
+    private fun onSelectSmartScope(scope: ReviewScope, matches: (Long) -> Boolean) {
         if (_uiState.value.isLoading) return
         sessionActive = true
         sessionGeneration++
         analysisJob?.cancel() // a stale album analysis must never write into this session
         // WHY no scanJob.cancel: album entry pauses the scan because the album
-        // needs *different* photos first; a flag deck needs exactly what the
-        // scan is still producing — it must keep running (Task 5 appends).
-        flagScopeGallery = null
+        // needs *different* photos first; a smart deck needs exactly what the
+        // scan is still producing — it must keep running (appends).
+        smartScopeGallery = null
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null, selectedScope = ReviewScope.Flag(flag)) }
+            _uiState.update { it.copy(isLoading = true, error = null, selectedScope = scope) }
             repository.loadPhotos(null)
                 .onSuccess { gallery ->
-                    flagScopeGallery = gallery
-                    val deck = gallery.filter { photo -> signalsCache[photo.id]?.flags?.has(flag) == true }
+                    smartScopeGallery = gallery
+                    val deck = gallery.filter { photo -> matches(photo.id) }
                     val signals = deck.mapNotNull { photo -> signalsCache[photo.id]?.let { photo.id to it } }.toMap()
                     _uiState.update {
                         it.copy(
-                            // WHY isAnalyzing = false: the flag path never runs
+                            // WHY isAnalyzing = false: the smart path never runs
                             // runAnalysis, and a cancelled album analysis
                             // rethrows without resetting it — a session
                             // switching here mid-analysis would otherwise keep
@@ -501,6 +528,12 @@ class ReviewViewModel(
                 }
         }
     }
+
+    private fun onSelectFlagScope(flag: SmartAlbumFlag) =
+        onSelectSmartScope(ReviewScope.Flag(flag)) { id -> signalsCache[id]?.flags?.has(flag) == true }
+
+    private fun onSelectCategoryScope(category: Category) =
+        onSelectSmartScope(ReviewScope.Category(category), categoryPredicate(category))
 
     private fun onSelectAlbum(album: Album?) {
         if (_uiState.value.isLoading) return
@@ -563,10 +596,14 @@ class ReviewViewModel(
             return
         }
         val scope = _uiState.value.selectedScope
-        // Flag scope: full rebuild through the flag path — same reset
-        // semantics the other scopes get on reload.
+        // Flag/category scope: full rebuild through the smart-scope path —
+        // same reset semantics the other scopes get on reload.
         if (scope is ReviewScope.Flag) {
             onSelectFlagScope(scope.flag)
+            return
+        }
+        if (scope is ReviewScope.Category) {
+            onSelectCategoryScope(scope.category)
             return
         }
         val album = (scope as? ReviewScope.Album)?.album
@@ -871,7 +908,7 @@ class ReviewViewModel(
         signalsCache.clear()
         persistedFlags.clear()
         unlabeledIds.clear()
-        flagScopeGallery = null
+        smartScopeGallery = null
         deckSnapshots.clear()
         _uiState.update {
             it.copy(
@@ -886,6 +923,7 @@ class ReviewViewModel(
                 isScanning = false,
                 scanProgress = 0,
                 smartAlbums = emptyList(),
+                categorySmartAlbums = emptyList(),
                 deletionState = DeletionState.IDLE,
                 finished = false,
             )

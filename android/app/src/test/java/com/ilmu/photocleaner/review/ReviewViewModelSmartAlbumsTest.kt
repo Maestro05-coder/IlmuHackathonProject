@@ -70,6 +70,47 @@ private class FlagsFakeAnalyzer(
 }
 
 /**
+ * Scan-shaped fake with configurable per-photo ML categories, mirroring
+ * [FlagsFakeAnalyzer]. Absent ids are unlabeled (OTHER, confidence 0f).
+ */
+private class CategoryFakeAnalyzer(
+    /** id → (category, confidence); the pair alone decides labeled-or-not. */
+    private val labelsByPhotoId: Map<Long, Pair<Category, Float>>,
+    private val gate: CompletableDeferred<Unit>? = null,
+) : PhotoAnalyzer {
+
+    /** Photo-id batches handed to [analyze] — pins what was (re-)analyzed. */
+    val batches = mutableListOf<List<Long>>()
+
+    override suspend fun analyze(
+        photos: List<Photo>,
+        onProgress: suspend (Int, Int) -> Unit,
+        onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
+    ): Map<Long, PhotoSignals> {
+        batches += photos.map { it.id }
+        val first = photos.firstOrNull()
+        if (first != null) onPartialResults(mapOf(first.id to signalsFor(first)))   // incremental delivery before the gate
+        gate?.await()
+        onProgress(photos.size, photos.size)
+        return photos.associate { it.id to signalsFor(it) }
+    }
+
+    override suspend fun flagDuplicates(signals: Map<Long, PhotoSignals>): Map<Long, PhotoSignals> = signals
+
+    override fun hashEmbedding(hash: Long): FloatArray = FloatArray(64) { -1f }
+
+    private fun signalsFor(photo: Photo): PhotoSignals {
+        val (category, confidence) = labelsByPhotoId[photo.id] ?: (Category.OTHER to 0f)
+        return PhotoSignals(
+            photoId = photo.id, hash = photo.id, category = category,
+            flags = Flags(), blurScore = 0f, lumaMean = 128f,
+            embedding = FloatArray(64) { -1f },
+            confidence = confidence,
+        )
+    }
+}
+
+/**
  * In-memory [ClassificationCache]: serves rows per modelVersion (honoring
  * the [ClassificationCache.load] argument) and records every [store] call.
  */
@@ -210,6 +251,10 @@ class ReviewViewModelSmartAlbumsTest {
     /** Current photo count of the [flag] smart album in the UI state. */
     private fun count(flag: SmartAlbumFlag): Int =
         viewModel.uiState.value.smartAlbums.first { it.flag == flag }.photoCount
+
+    /** Current photo count of the [category] smart album in the UI state. */
+    private fun count(category: Category): Int =
+        viewModel.uiState.value.categorySmartAlbums.first { it.category == category }.photoCount
 
     @Test
     fun `smart album counts appear as the scan classifies photos`() {
@@ -383,6 +428,124 @@ class ReviewViewModelSmartAlbumsTest {
         assertTrue(uiState.photos.isEmpty())
         assertEquals(null, uiState.error)
         assertTrue(emittedOneShots.contains(ReviewOneShot.NavigateToReview))
+    }
+
+    @Test
+    fun `category counts appear from labeled signals only`() {
+        val labeledGallery = listOf(
+            Photo(1L, "content://media/1", 1_000L, 1_000L, "one.jpg", 100L),
+            Photo(2L, "content://media/2", 2_000L, 2_000L, "two.jpg", 200L),
+            Photo(3L, "content://media/3", 3_000L, 3_000L, "three.jpg", 300L),
+            Photo(4L, "content://media/4", 4_000L, 4_000L, "four.jpg", 400L),
+        )
+        viewModel = createViewModel(
+            CategoryFakeAnalyzer(
+                labelsByPhotoId = mapOf(
+                    1L to (Category.FOOD to 0.9f),
+                    2L to (Category.PEOPLE to 0.9f),
+                    // A FOOD category with 0f confidence is UNLABELED — the
+                    // labeler never ran on this photo, so it must not count.
+                    3L to (Category.FOOD to 0f),
+                    // MEME is labeled but never gets an album (memes are
+                    // deferred per the smart-albums design).
+                    4L to (Category.MEME to 0.9f),
+                )
+            ),
+            repository = ScannableRepository(labeledGallery, albumPhotoIds = listOf(1L, 2L)),
+        )
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+
+        val categoryAlbums = viewModel.uiState.value.categorySmartAlbums
+        // Exactly the five album categories, in home-screen display order.
+        assertEquals(
+            listOf(Category.FOOD, Category.PEOPLE, Category.DOCUMENT, Category.PET, Category.SCENERY),
+            categoryAlbums.map { it.category },
+        )
+        assertEquals(1, count(Category.FOOD))
+        assertEquals(1, count(Category.PEOPLE))
+        assertEquals(0, count(Category.DOCUMENT))
+        assertEquals(0, count(Category.PET))
+        assertEquals(0, count(Category.SCENERY))
+    }
+
+    @Test
+    fun `entering a category scope builds the deck from that category`() {
+        val gate = CompletableDeferred<Unit>()
+        viewModel = createViewModel(
+            CategoryFakeAnalyzer(
+                labelsByPhotoId = mapOf(
+                    1L to (Category.FOOD to 0.9f),
+                    2L to (Category.PEOPLE to 0.9f),
+                    3L to (Category.FOOD to 0.9f),
+                ),
+                gate = gate,
+            )
+        )
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Category(Category.FOOD)))
+
+        val uiState = viewModel.uiState.value
+        // Photo 1 is the only FOOD photo classified so far (delivered
+        // incrementally before the gate); the PEOPLE photo never joins.
+        assertEquals(listOf(1L), uiState.photos.map { it.id })
+        assertEquals("Food", uiState.reviewScopeName)
+        assertTrue(emittedOneShots.contains(ReviewOneShot.NavigateToReview))
+        // The scan is the category deck's feed — entering the scope must not
+        // pause it (album entry does).
+        assertTrue(viewModel.uiState.value.isScanning)
+
+        gate.complete(Unit)
+    }
+
+    @Test
+    fun `category scope with zero matches yields an empty navigable deck`() {
+        viewModel = createViewModel(
+            CategoryFakeAnalyzer(labelsByPhotoId = mapOf(1L to (Category.PEOPLE to 0.9f)))
+        )
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Category(Category.FOOD)))
+
+        val uiState = viewModel.uiState.value
+        assertTrue(uiState.photos.isEmpty())
+        assertEquals(null, uiState.error)
+        assertTrue(emittedOneShots.contains(ReviewOneShot.NavigateToReview))
+    }
+
+    @Test
+    fun `category deck appends newly classified photos as the scan continues`() {
+        val gate = CompletableDeferred<Unit>()
+        viewModel = createViewModel(
+            CategoryFakeAnalyzer(
+                labelsByPhotoId = mapOf(
+                    1L to (Category.FOOD to 0.9f),
+                    2L to (Category.PEOPLE to 0.9f),
+                    3L to (Category.FOOD to 0.9f),
+                ),
+                gate = gate,
+            )
+        )
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Category(Category.FOOD)))
+
+        // Photo 1 was delivered incrementally before the gate, so the deck
+        // is [1] mid-scan.
+        assertEquals(listOf(1L), viewModel.uiState.value.photos.map { it.id })
+
+        // The scan finishes: it classifies 2 and 3, and photo 3 is FOOD.
+        gate.complete(Unit)
+
+        val uiState = viewModel.uiState.value
+        // Append-only: photo 1 keeps its position, photo 3 joins the end —
+        // no mid-deck reorder, currentIndex untouched.
+        assertEquals(listOf(1L, 3L), uiState.photos.map { it.id })
+        assertEquals(0, uiState.currentIndex)
+        assertFalse(uiState.isScanning)
+        // The appended photo's signals are in the deck's state.
+        assertNotNull(uiState.signals[3L])
     }
 
     @Test
