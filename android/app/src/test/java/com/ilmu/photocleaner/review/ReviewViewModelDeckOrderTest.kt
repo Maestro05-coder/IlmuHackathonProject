@@ -3,6 +3,8 @@ package com.ilmu.photocleaner.review
 import com.ilmu.photocleaner.data.PhotoRepository
 import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
 import com.ilmu.photocleaner.data.rust.RustEngine
+import com.ilmu.photocleaner.data.room.CachedClassification
+import com.ilmu.photocleaner.data.room.ClassificationCache
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Category
 import com.ilmu.photocleaner.domain.Flags
@@ -119,6 +121,12 @@ private class PhotosRepository(private val photos: List<Photo>) : PhotoRepositor
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReviewViewModelDeckOrderTest {
 
+    /** Cache stub: no rows, accepts every store — persistence is covered elsewhere. */
+    private object NoopClassificationCache : ClassificationCache {
+        override suspend fun load(modelVersion: Int) = emptyMap<Long, CachedClassification>()
+        override suspend fun store(rows: List<CachedClassification>) = Unit
+    }
+
     private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var engine: FakeEngine
     private lateinit var viewModel: ReviewViewModel
@@ -145,6 +153,7 @@ class ReviewViewModelDeckOrderTest {
             PhotosRepository(photos),
             analyzer,
             engine,
+            NoopClassificationCache,
             defaultDispatcher = testDispatcher,
         )
         viewModel.onEvent(ReviewEvent.PermissionsChanged(true))

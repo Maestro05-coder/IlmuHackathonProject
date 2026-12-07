@@ -5,6 +5,8 @@ import com.ilmu.photocleaner.data.GrayThumbnail
 import com.ilmu.photocleaner.data.PhotoRepository
 import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
 import com.ilmu.photocleaner.data.rust.RustEngine
+import com.ilmu.photocleaner.data.room.CachedClassification
+import com.ilmu.photocleaner.data.room.ClassificationCache
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
@@ -54,7 +56,7 @@ class ReviewViewModelTest {
             albumsResult = Result.success(albums),
             loadResult = Result.success(photos),
         )
-        viewModel = ReviewViewModel(repository, InstantAnalyzer, IdentityEngine, defaultDispatcher = testDispatcher)
+        viewModel = ReviewViewModel(repository, InstantAnalyzer, IdentityEngine, NoopClassificationCache, defaultDispatcher = testDispatcher)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
         }
@@ -298,5 +300,11 @@ class ReviewViewModelTest {
         override suspend fun flagDuplicates(signals: Map<Long, PhotoSignals>): Map<Long, PhotoSignals> = signals
 
         override fun hashEmbedding(hash: Long): FloatArray = FloatArray(64)
+    }
+
+    /** Cache stub: no rows, accepts every store — persistence is covered elsewhere. */
+    private object NoopClassificationCache : ClassificationCache {
+        override suspend fun load(modelVersion: Int) = emptyMap<Long, CachedClassification>()
+        override suspend fun store(rows: List<CachedClassification>) = Unit
     }
 }

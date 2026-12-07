@@ -1,8 +1,11 @@
 package com.ilmu.photocleaner.review
 
+import com.ilmu.photocleaner.data.ClassificationModelVersion
 import com.ilmu.photocleaner.data.PhotoRepository
 import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
 import com.ilmu.photocleaner.data.rust.RustEngine
+import com.ilmu.photocleaner.data.room.CachedClassification
+import com.ilmu.photocleaner.data.room.ClassificationCache
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Category
 import com.ilmu.photocleaner.domain.Flags
@@ -34,11 +37,15 @@ private class FlagsFakeAnalyzer(
     private val gate: CompletableDeferred<Unit>? = null,
 ) : PhotoAnalyzer {
 
+    /** Photo-id batches handed to [analyze] — pins what was (re-)analyzed. */
+    val batches = mutableListOf<List<Long>>()
+
     override suspend fun analyze(
         photos: List<Photo>,
         onProgress: suspend (Int, Int) -> Unit,
         onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
     ): Map<Long, PhotoSignals> {
+        batches += photos.map { it.id }
         val first = photos.firstOrNull()
         if (first != null) onPartialResults(mapOf(first.id to signalsFor(first)))   // incremental delivery before the gate
         gate?.await()
@@ -59,6 +66,30 @@ private class FlagsFakeAnalyzer(
         flags = flagsByPhotoId[photo.id] ?: Flags(), blurScore = 0f, lumaMean = 128f,
         embedding = FloatArray(64) { -1f },
     )
+}
+
+/**
+ * In-memory [ClassificationCache]: serves rows per modelVersion (honoring
+ * the [ClassificationCache.load] argument) and records every [store] call.
+ */
+private class FakeClassificationCache(
+    private val rowsByModelVersion: Map<Int, Map<Long, CachedClassification>> = emptyMap(),
+) : ClassificationCache {
+    val storeCalls = mutableListOf<List<CachedClassification>>()
+
+    override suspend fun load(modelVersion: Int): Map<Long, CachedClassification> =
+        rowsByModelVersion[modelVersion] ?: emptyMap()
+
+    override suspend fun store(rows: List<CachedClassification>) {
+        storeCalls += rows
+    }
+
+    /** All rows ever stored, in call order. */
+    val storedRows: List<CachedClassification> get() = storeCalls.flatten()
+
+    /** The most recently stored row for [photoId], if any. */
+    fun lastStoredRow(photoId: Long): CachedClassification? =
+        storedRows.lastOrNull { it.photoId == photoId }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -142,11 +173,13 @@ class ReviewViewModelSmartAlbumsTest {
     private fun createViewModel(
         analyzer: PhotoAnalyzer,
         repository: PhotoRepository = ScannableRepository(gallery, albumPhotoIds = listOf(1L, 2L)),
+        cache: ClassificationCache = FakeClassificationCache(),
     ): ReviewViewModel {
         val vm = ReviewViewModel(
             repository,
             analyzer,
             StubEngine,
+            cache,
             defaultDispatcher = testDispatcher,
         )
         collectJob = CoroutineScope(testDispatcher).launch {
@@ -154,6 +187,24 @@ class ReviewViewModelSmartAlbumsTest {
         }
         return vm
     }
+
+    /** A matching cached row for [photo] — the "previous launch stored this" fixture. */
+    private fun cachedRow(
+        photo: Photo,
+        flags: Flags = Flags(),
+        labeled: Boolean = false,
+    ): CachedClassification = CachedClassification(
+        photoId = photo.id,
+        dateModifiedMillis = photo.dateModifiedMillis,
+        sizeBytes = photo.sizeBytes,
+        labeled = labeled,
+        signals = PhotoSignals(
+            photoId = photo.id, hash = photo.id, category = Category.OTHER,
+            flags = flags, blurScore = 0f, lumaMean = 128f,
+            embedding = FloatArray(64) { -1f },
+            confidence = if (labeled) 0.9f else 0f,
+        ),
+    )
 
     /** Current photo count of the [flag] smart album in the UI state. */
     private fun count(flag: SmartAlbumFlag): Int =
@@ -440,6 +491,7 @@ class ReviewViewModelSmartAlbumsTest {
             ScannableRepository(photos, photos.map { it.id }),
             analyzerWithConfidence,
             StubEngine,
+            FakeClassificationCache(),
             defaultDispatcher = UnconfinedTestDispatcher(),
         )
 
@@ -453,6 +505,7 @@ class ReviewViewModelSmartAlbumsTest {
             ScannableRepository(photos, photos.map { it.id }),
             analyzerWithoutConfidence,
             StubEngine,
+            FakeClassificationCache(),
             defaultDispatcher = UnconfinedTestDispatcher(),
         )
 
@@ -463,5 +516,128 @@ class ReviewViewModelSmartAlbumsTest {
 
         // The order should be the same since 0f confidence falls back to CONFIDENCE_PLACEHOLDER
         assertEquals(orderWithConfidence, orderWithoutConfidence)
+    }
+
+    @Test
+    fun `second launch with a populated cache analyzes nothing`() {
+        val analyzer = FlagsFakeAnalyzer(flagsByPhotoId = emptyMap())
+        val cache = FakeClassificationCache(
+            mapOf(
+                ClassificationModelVersion.CURRENT to gallery.associate {
+                    it.id to cachedRow(it, flags = if (it.id == 1L) Flags(blurry = true) else Flags())
+                }
+            )
+        )
+        viewModel = createViewModel(analyzer, cache = cache)
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(ReviewEvent.Restart)
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+
+        // "Scan once, ever": every photo is seeded from the cache, so no
+        // analyzer call across the whole relaunch sequence.
+        assertTrue(analyzer.batches.isEmpty())
+        val state = viewModel.uiState.value
+        assertEquals(100, state.scanProgress)
+        assertFalse(state.isScanning)
+        // Counts are seeded straight from the cached rows.
+        assertEquals(1, count(SmartAlbumFlag.BLURRY))
+    }
+
+    @Test
+    fun `a photo edited elsewhere is re-analyzed`() {
+        val analyzer = FlagsFakeAnalyzer(flagsByPhotoId = emptyMap())
+        // Photo 2's row is stale: its modification time no longer matches
+        // the MediaStore row, so the cache must not be trusted for it.
+        val staleRow = cachedRow(gallery[1]).copy(dateModifiedMillis = 2_999L)
+        val cache = FakeClassificationCache(
+            mapOf(
+                ClassificationModelVersion.CURRENT to mapOf(
+                    1L to cachedRow(gallery[0], flags = Flags(blurry = true)),
+                    2L to staleRow,
+                    3L to cachedRow(gallery[2]),
+                )
+            )
+        )
+        viewModel = createViewModel(analyzer, cache = cache)
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+
+        // Only the edited photo lands in the analyzer's batch.
+        assertEquals(listOf(listOf(2L)), analyzer.batches)
+        assertEquals(1, count(SmartAlbumFlag.BLURRY))
+        // The fresh row is stored with the photo's CURRENT metadata.
+        assertEquals(2_000L, cache.lastStoredRow(2L)?.dateModifiedMillis)
+    }
+
+    @Test
+    fun `duplicate counts are recomputed after restart`() {
+        val analyzer = FlagsFakeAnalyzer(flagsByPhotoId = emptyMap(), duplicateIds = setOf(1L, 2L))
+        val cache = FakeClassificationCache(
+            mapOf(
+                ClassificationModelVersion.CURRENT to gallery.associate { it.id to cachedRow(it) }
+            )
+        )
+        viewModel = createViewModel(analyzer, cache = cache)
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+
+        // The seed re-runs flagDuplicates: the unflagged rows the previous
+        // launch stored are corrected before the counts render.
+        assertEquals(2, count(SmartAlbumFlag.DUPLICATE))
+        assertTrue(analyzer.batches.isEmpty())
+        // And only the corrected rows were persisted.
+        assertEquals(setOf(1L, 2L), cache.storedRows.map { it.photoId }.toSet())
+        assertTrue(cache.storedRows.all { it.signals.flags.duplicate })
+    }
+
+    @Test
+    fun `rows with an older modelVersion are never seeded`() {
+        val analyzer = FlagsFakeAnalyzer(flagsByPhotoId = emptyMap())
+        // Rows only exist under model version 0 — invisible to CURRENT.
+        val cache = FakeClassificationCache(
+            mapOf(0 to gallery.associate { it.id to cachedRow(it) })
+        )
+        viewModel = createViewModel(analyzer, cache = cache)
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+
+        // Nothing seeded: the whole gallery is analyzed from scratch.
+        assertEquals(listOf(listOf(1L, 2L, 3L)), analyzer.batches)
+    }
+
+    @Test
+    fun `partial scan results are persisted chunk-granular`() {
+        val gate = CompletableDeferred<Unit>()
+        val analyzer = FlagsFakeAnalyzer(flagsByPhotoId = emptyMap(), gate = gate)
+        val cache = FakeClassificationCache()
+        viewModel = createViewModel(analyzer, cache = cache)
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+
+        // Photo 1 was delivered incrementally before the gate: its row is
+        // already durable — a killed scan loses nothing.
+        assertEquals(listOf(1L), cache.storedRows.map { it.photoId })
+
+        gate.complete(Unit)
+    }
+
+    @Test
+    fun `a seeded unlabeled photo is not re-analyzed without a labeler`() {
+        val analyzer = FlagsFakeAnalyzer(flagsByPhotoId = emptyMap())
+        val cache = FakeClassificationCache(
+            mapOf(
+                ClassificationModelVersion.CURRENT to mapOf(
+                    1L to cachedRow(gallery[0], labeled = false),
+                )
+            )
+        )
+        viewModel = createViewModel(analyzer, cache = cache)
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+
+        // Unlabeled rows are seeded like any other today: no re-analysis
+        // until a labeler exists (the ML backfill todo rule is Task 5).
+        assertEquals(listOf(listOf(2L, 3L)), analyzer.batches)
     }
 }

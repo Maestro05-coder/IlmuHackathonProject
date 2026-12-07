@@ -9,6 +9,8 @@ import com.ilmu.photocleaner.domain.PhotoSignals
 import com.ilmu.photocleaner.domain.ReviewScope
 import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
 import com.ilmu.photocleaner.data.rust.RustEngine
+import com.ilmu.photocleaner.data.room.CachedClassification
+import com.ilmu.photocleaner.data.room.ClassificationCache
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,12 @@ private object StubEngine : RustEngine {
         deleted: List<List<Float>>,
     ) = photoIds
     override fun similarity(a: List<Float>, b: List<Float>) = 0f
+}
+
+/** Cache stub: no rows, accepts every store — persistence is covered elsewhere. */
+private object NoopClassificationCache : ClassificationCache {
+    override suspend fun load(modelVersion: Int) = emptyMap<Long, CachedClassification>()
+    override suspend fun store(rows: List<CachedClassification>) = Unit
 }
 
 /** Fake analyzer: instant signals, optionally throws, records the VM state mid-analysis. */
@@ -100,7 +108,7 @@ class ReviewViewModelAnalysisTest {
         Dispatchers.setMain(testDispatcher)
         repository = FakePhotoRepositoryStub(photos)
         analyzer = FakeAnalyzer()
-        viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
+        viewModel = ReviewViewModel(repository, analyzer, StubEngine, NoopClassificationCache, defaultDispatcher = testDispatcher)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
         }
@@ -132,7 +140,7 @@ class ReviewViewModelAnalysisTest {
     fun `scan state is visible while scanning and cleared when done`() {
         val gate = CompletableDeferred<Unit>()
         analyzer = FakeAnalyzer(gate = gate)
-        viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
+        viewModel = ReviewViewModel(repository, analyzer, StubEngine, NoopClassificationCache, defaultDispatcher = testDispatcher)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
         }
@@ -150,7 +158,7 @@ class ReviewViewModelAnalysisTest {
     fun `NavigateToReview is emitted before analysis completes`() {
         val gate = CompletableDeferred<Unit>()
         analyzer = FakeAnalyzer(gate = gate)
-        viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
+        viewModel = ReviewViewModel(repository, analyzer, StubEngine, NoopClassificationCache, defaultDispatcher = testDispatcher)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
         }
@@ -185,7 +193,7 @@ class ReviewViewModelAnalysisTest {
     fun `re-entering the same album mid-analysis lets the in-flight job finish`() {
         val gate = CompletableDeferred<Unit>()
         analyzer = FakeAnalyzer(gate = gate)
-        viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
+        viewModel = ReviewViewModel(repository, analyzer, StubEngine, NoopClassificationCache, defaultDispatcher = testDispatcher)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
         }
@@ -230,6 +238,7 @@ class ReviewViewModelAnalysisTest {
             ScannableRepository(gallery, albumPhotoIds = listOf(1L, 2L)),
             scanAnalyzer,
             StubEngine,
+            NoopClassificationCache,
             defaultDispatcher = testDispatcher,
         )
         collectJob = CoroutineScope(testDispatcher).launch {
@@ -257,7 +266,7 @@ class ReviewViewModelAnalysisTest {
     @Test
     fun `analyzer error sets error but the deck stays navigable with empty signals`() {
         analyzer = FakeAnalyzer(throwError = true)
-        viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
+        viewModel = ReviewViewModel(repository, analyzer, StubEngine, NoopClassificationCache, defaultDispatcher = testDispatcher)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
         }
@@ -278,7 +287,7 @@ class ReviewViewModelAnalysisTest {
     fun `selecting another album while analysis runs discards the stale analysis`() {
         val gate = CompletableDeferred<Unit>()
         analyzer = FakeAnalyzer(gate = gate)
-        viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
+        viewModel = ReviewViewModel(repository, analyzer, StubEngine, NoopClassificationCache, defaultDispatcher = testDispatcher)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
         }
@@ -318,6 +327,7 @@ class ReviewViewModelAnalysisTest {
             ScannableRepository(gallery, albumPhotoIds = listOf(1L, 2L)),
             scanAnalyzer,
             StubEngine,
+            NoopClassificationCache,
             defaultDispatcher = testDispatcher,
         )
         collectJob = CoroutineScope(testDispatcher).launch {
@@ -346,6 +356,7 @@ class ReviewViewModelAnalysisTest {
             ScannableRepository(gallery, albumPhotoIds = listOf(1L, 2L)),
             scanAnalyzer,
             StubEngine,
+            NoopClassificationCache,
             defaultDispatcher = testDispatcher,
         )
         collectJob = CoroutineScope(testDispatcher).launch {

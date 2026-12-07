@@ -6,14 +6,19 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.ilmu.photocleaner.data.ClassificationModelVersion
 import com.ilmu.photocleaner.data.DeletionResult
 import com.ilmu.photocleaner.data.MediaStorePhotoRepository
 import com.ilmu.photocleaner.data.PhotoRepository
+import com.ilmu.photocleaner.data.room.CachedClassification
+import com.ilmu.photocleaner.data.room.ClassificationCache
+import com.ilmu.photocleaner.data.room.RoomClassificationCache
 import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
 import com.ilmu.photocleaner.data.rust.RustEngine
 import com.ilmu.photocleaner.data.rust.RustPhotoAnalyzer
 import com.ilmu.photocleaner.data.rust.UniFfiRustEngine
 import com.ilmu.photocleaner.domain.Album
+import com.ilmu.photocleaner.domain.Flags
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
 import com.ilmu.photocleaner.domain.ReviewScope
@@ -46,6 +51,7 @@ class ReviewViewModel(
     private val repository: PhotoRepository,
     private val analyzer: PhotoAnalyzer,
     private val engine: RustEngine,
+    private val cache: ClassificationCache,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
@@ -109,6 +115,23 @@ class ReviewViewModel(
      */
     private val signalsCache = HashMap<Long, PhotoSignals>()
 
+    /**
+     * Flags as last seeded from / persisted to [cache], keyed by photo id.
+     * WHY a snapshot: duplicate flags are gallery-wide relations that later
+     * chunks re-compute; the diff against this snapshot is what decides
+     * which corrected rows are worth a store() call. Cleared together with
+     * [signalsCache].
+     */
+    private val persistedFlags = HashMap<Long, Flags>()
+
+    /**
+     * Photos whose (seeded or fresh) classification is unlabeled —
+     * heuristic signals without an ML category. Tracked for the ML
+     * backfill: once a labeler exists, these photos re-enter the scan's
+     * todo. Cleared together with [signalsCache].
+     */
+    private val unlabeledIds = HashSet<Long>()
+
     /** True while a review session is (or was) active, i.e. an album was selected. */
     private var sessionActive = false
 
@@ -132,6 +155,8 @@ class ReviewViewModel(
         analysisJob?.cancel()
         scanJob?.cancel()
         signalsCache.clear()
+        persistedFlags.clear()
+        unlabeledIds.clear()
         flagScopeGallery = null
         _uiState.update {
             it.copy(
@@ -219,12 +244,17 @@ class ReviewViewModel(
         scanJob = viewModelScope.launch {
             val all = repository.loadPhotos(null).getOrElse { return@launch }
             if (all.size > galleryTotal) galleryTotal = all.size
+            // Seed first: everything the cache still covers never reaches
+            // the analyzer (the "scan once, ever" guarantee), and the todo
+            // computation below only sees the remainder.
+            seedFromCache(all)
             refreshScanProgress()
             val todo = all.filter { it.id !in signalsCache }
             if (todo.isEmpty()) {
                 _uiState.update { it.copy(isScanning = false, scanProgress = 100) }
                 return@launch
             }
+            val allById = all.associateBy { it.id }
             _uiState.update { it.copy(isScanning = true) }
             try {
                 val fresh = analyzer.analyze(
@@ -243,6 +273,11 @@ class ReviewViewModel(
                         val flagged = analyzer.flagDuplicates(HashMap(signalsCache))
                         signalsCache.clear()
                         signalsCache.putAll(flagged)
+                        // Chunk-granular persistence: the partial's rows are
+                        // durable before the analyzer moves on, so a killed
+                        // scan loses nothing (plus any rows this chunk's flag
+                        // pass corrected).
+                        persistRows(allById, partial.keys)
                         refreshScanProgress()
                     },
                 )
@@ -252,6 +287,9 @@ class ReviewViewModel(
                 val flagged = analyzer.flagDuplicates(HashMap(signalsCache))
                 signalsCache.clear()
                 signalsCache.putAll(flagged)
+                // Completion point: everything this scan produced (plus the
+                // flag-diff corrections) is persisted before the scan ends.
+                persistRows(allById, fresh.keys)
                 _uiState.update { it.copy(isScanning = false, scanProgress = 100) }
                 // The final cache replace doesn't route through
                 // refreshScanProgress — refresh the counts here so the
@@ -265,6 +303,94 @@ class ReviewViewModel(
             } catch (throwable: Throwable) {
                 _uiState.update { it.copy(isScanning = false) }
             }
+        }
+    }
+
+    /**
+     * Seeds [signalsCache] from the Room cache at scan start — the
+     * "scan once, ever" path. A row is trusted only when BOTH its
+     * modification time and size match the MediaStore row: any drift means
+     * the photo changed since classification and is re-analyzed. A cache
+     * read failure degrades to a full scan, never a crashed session.
+     *
+     * @return whether any new row was seeded (the caller's re-flag only
+     *   pays off when the seeded set changed).
+     */
+    private suspend fun seedFromCache(photos: List<Photo>): Boolean {
+        val cached = try {
+            cache.load(ClassificationModelVersion.CURRENT)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            // WHY swallowed: an unreadable cache only costs a re-scan.
+            emptyMap<Long, CachedClassification>()
+        }
+        var seededNew = false
+        for (photo in photos) {
+            // Already classified this session (album path or an earlier
+            // seed) — the in-session value is at least as fresh.
+            if (photo.id in signalsCache) continue
+            val row = cached[photo.id] ?: continue
+            if (row.dateModifiedMillis != photo.dateModifiedMillis ||
+                row.sizeBytes != photo.sizeBytes
+            ) continue
+            signalsCache[photo.id] = row.signals
+            persistedFlags[photo.id] = row.signals.flags
+            if (row.labeled) unlabeledIds.remove(photo.id) else unlabeledIds.add(photo.id)
+            seededNew = true
+        }
+        if (!seededNew) return false
+        // WHY re-flag on seed: duplicate/near-duplicate flags are gallery-
+        // wide relations — a row stored unflagged (its pair was only
+        // classified later, or by a scan that died mid-run) must be
+        // corrected before the counts render. The hashes are already
+        // cached, so this is one cheap Rust grouping pass.
+        val flagged = analyzer.flagDuplicates(HashMap(signalsCache))
+        signalsCache.clear()
+        signalsCache.putAll(flagged)
+        // Rows the re-flag corrected are persisted now (flag-diff only).
+        persistRows(photos.associateBy { it.id }, emptySet())
+        return true
+    }
+
+    /**
+     * Persists classification rows for [ids] (the analyzed chunk) plus any
+     * id whose flags drifted from [persistedFlags] — a later chunk's
+     * gallery-wide flag pass can correct earlier rows, and only the
+     * corrections are worth a write. Rows are built from [photosById] so
+     * the stored metadata always matches the current MediaStore row. The
+     * store runs off the main thread; a failure is swallowed (worst case:
+     * the row is re-analyzed next launch, never a broken session).
+     */
+    private suspend fun persistRows(photosById: Map<Long, Photo>, ids: Set<Long>) {
+        val flagDiff = persistedFlags.keys.filter { id ->
+            signalsCache[id]?.let { it.flags != persistedFlags[id] } == true
+        }
+        val toStore = (ids + flagDiff).mapNotNull { id ->
+            val photo = photosById[id] ?: return@mapNotNull null
+            val signals = signalsCache[id] ?: return@mapNotNull null
+            CachedClassification(
+                photoId = id,
+                dateModifiedMillis = photo.dateModifiedMillis,
+                sizeBytes = photo.sizeBytes,
+                // WHY confidence > 0f: 0f means "unlabeled" (no ML category
+                // yet) — exactly the rows the Task 5 backfill must revisit.
+                labeled = signals.confidence > 0f,
+                signals = signals,
+            )
+        }
+        if (toStore.isEmpty()) return
+        try {
+            withContext(defaultDispatcher) { cache.store(toStore) }
+            for (row in toStore) {
+                persistedFlags[row.photoId] = row.signals.flags
+                if (row.labeled) unlabeledIds.remove(row.photoId) else unlabeledIds.add(row.photoId)
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            // WHY swallowed: a failed store only costs a re-analysis on the
+            // next launch — the review session must never crash on it.
         }
     }
 
@@ -500,6 +626,7 @@ class ReviewViewModel(
         _uiState.update { it.copy(isAnalyzing = true, analysisProgress = 0, error = null) }
         analysisJob = viewModelScope.launch {
             try {
+                val photosById = photos.associateBy { it.id }
                 val fresh = analyzer.analyze(
                     photos = todo,
                     onProgress = { analyzed, total ->
@@ -511,10 +638,17 @@ class ReviewViewModel(
                     },
                     onPartialResults = { partial ->
                         signalsCache.putAll(partial)
+                        // Chunk-granular persistence, same as the gallery
+                        // scan: album photos are durable as they classify.
+                        persistRows(photosById, partial.keys)
                         refreshScanProgress()
                     },
                 )
                 signalsCache.putAll(fresh)
+                // Completion point: the album's rows persist before the
+                // deck lands (the gallery-wide flag pass later corrects
+                // duplicate flags via the flag-diff).
+                persistRows(photosById, fresh.keys)
                 val combined = photos.associate { it.id to signalsCache.getValue(it.id) }
                 val flagged = analyzer.flagDuplicates(combined)
                 // Score + sort before isAnalyzing flips, so the deck lands
@@ -727,6 +861,8 @@ class ReviewViewModel(
         analysisJob?.cancel()
         scanJob?.cancel()
         signalsCache.clear()
+        persistedFlags.clear()
+        unlabeledIds.clear()
         flagScopeGallery = null
         deckSnapshots.clear()
         _uiState.update {
@@ -765,6 +901,7 @@ class ReviewViewModel(
                     repository,
                     RustPhotoAnalyzer(repository),
                     UniFfiRustEngine(),
+                    RoomClassificationCache(application),
                 )
             }
         }
