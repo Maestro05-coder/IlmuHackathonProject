@@ -194,6 +194,9 @@ private fun GalleryScanBar(progressPercent: Int) {
         LinearProgressIndicator(
             progress = { progressPercent / 100f },
             modifier = Modifier.fillMaxWidth(),
+            // WHY tertiary: the scan bar is the one blue accent left in the
+            // scheme — everything else is neutral or white.
+            color = MaterialTheme.colorScheme.tertiary,
         )
     }
 }
