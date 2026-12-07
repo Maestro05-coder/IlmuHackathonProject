@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +21,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FilterNone
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,9 +49,11 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.ilmu.photocleaner.R
 import com.ilmu.photocleaner.domain.Album
+import com.ilmu.photocleaner.domain.ReviewScope
+import com.ilmu.photocleaner.domain.SmartAlbum
+import com.ilmu.photocleaner.domain.SmartAlbumFlag
 import com.ilmu.photocleaner.review.ReviewEvent
 import com.ilmu.photocleaner.review.ReviewUiState
-import com.ilmu.photocleaner.domain.ReviewScope
 import com.ilmu.photocleaner.ui.permission.PhotoPermissionState
 
 /**
@@ -108,6 +116,12 @@ fun HomeScreen(
                     AlbumsCard(
                         albums = state.albums,
                         onAlbumSelected = { onEvent(ReviewEvent.SelectScope(ReviewScope.Album(it))) },
+                    )
+                }
+                if (state.smartAlbums.isNotEmpty()) {
+                    SmartAlbumsCard(
+                        smartAlbums = state.smartAlbums,
+                        onFlagSelected = { flag -> onEvent(ReviewEvent.SelectScope(ReviewScope.Flag(flag))) },
                     )
                 }
             }
@@ -321,6 +335,80 @@ private fun AlbumRow(album: Album, onClick: () -> Unit) {
     }
 }
 
+/**
+ * Card that displays smart albums based on photo flags.
+ */
+@Composable
+private fun SmartAlbumsCard(
+    smartAlbums: List<SmartAlbum>,
+    onFlagSelected: (SmartAlbumFlag) -> Unit,
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("Smart albums", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            smartAlbums.forEach { album ->
+                SmartAlbumRow(
+                    album = album,
+                    onClick = { onFlagSelected(album.flag) },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Row component for a single smart album.
+ */
+@Composable
+private fun SmartAlbumRow(
+    album: SmartAlbum,
+    onClick: () -> Unit,
+) {
+    val enabled = album.photoCount > 0
+    val icon = when (album.flag) {
+        SmartAlbumFlag.DUPLICATE -> Icons.Filled.ContentCopy
+        SmartAlbumFlag.NEAR_DUPLICATE -> Icons.Filled.FilterNone
+        SmartAlbumFlag.BLURRY -> Icons.Filled.BlurOn
+        SmartAlbumFlag.TOO_DARK -> Icons.Filled.DarkMode
+        SmartAlbumFlag.TOO_BRIGHT -> Icons.Filled.LightMode
+    }
+    
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .let { if (enabled) it.clickable(onClick = onClick) else it }
+            .padding(horizontal = 4.dp, vertical = 8.dp)
+            .let { if (!enabled) it.alpha(0.38f) else it },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(48.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = album.flag.label,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = "${album.photoCount} photos",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ComingSoonCard() {
@@ -333,13 +421,13 @@ private fun ComingSoonCard() {
         ) {
             Text("Smart categories", style = MaterialTheme.typography.titleMedium)
             Text(
-                text = "Automatic grouping arrives with the ML update.",
+                text = "Semantic categories arrive with the ML update.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
-                    "People", "Food", "Memes", "Documents", "Duplicates",
+                    "People", "Food", "Memes", "Documents",
                 ).forEach { label ->
                     SuggestionChip(onClick = {}, enabled = false, label = { Text(label) })
                 }
