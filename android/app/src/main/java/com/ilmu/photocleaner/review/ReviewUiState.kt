@@ -3,6 +3,7 @@ package com.ilmu.photocleaner.review
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.ReviewScope
+import com.ilmu.photocleaner.domain.SmartAlbum
 import com.ilmu.photocleaner.domain.SwipeDecision
 
 /** Progress of the batch deletion request. */
@@ -41,6 +42,11 @@ data class ReviewUiState(
     val isScanning: Boolean = false,
     /** Whole-gallery scan progress 0–100, shown on the home screen bar. */
     val scanProgress: Int = 0,
+    /** Smart-album groups (Duplicates, Blurry, …) with live counts from the
+     * scan — always all five flags in enum order once populated, counts
+     * possibly 0. Home screen renders this.
+     */
+    val smartAlbums: List<SmartAlbum> = emptyList(),
     val error: String? = null,
     val deletionState: DeletionState = DeletionState.IDLE,
     val finished: Boolean = false,

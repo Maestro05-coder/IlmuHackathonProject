@@ -1,0 +1,215 @@
+package com.ilmu.photocleaner.review
+
+import com.ilmu.photocleaner.data.PhotoRepository
+import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
+import com.ilmu.photocleaner.data.rust.RustEngine
+import com.ilmu.photocleaner.domain.Album
+import com.ilmu.photocleaner.domain.Category
+import com.ilmu.photocleaner.domain.Flags
+import com.ilmu.photocleaner.domain.Photo
+import com.ilmu.photocleaner.domain.PhotoSignals
+import com.ilmu.photocleaner.domain.SmartAlbumFlag
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/** Scan-shaped fake with configurable per-photo flags and duplicate marking. */
+private class FlagsFakeAnalyzer(
+    private val flagsByPhotoId: Map<Long, Flags>,
+    private val duplicateIds: Set<Long> = emptySet(),
+    private val gate: CompletableDeferred<Unit>? = null,
+) : PhotoAnalyzer {
+    var flagDuplicatesCalls = 0
+
+    override suspend fun analyze(
+        photos: List<Photo>,
+        onProgress: suspend (Int, Int) -> Unit,
+        onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
+    ): Map<Long, PhotoSignals> {
+        val first = photos.firstOrNull()
+        if (first != null) onPartialResults(mapOf(first.id to signalsFor(first)))   // incremental delivery before the gate
+        gate?.await()
+        onProgress(photos.size, photos.size)
+        return photos.associate { it.id to signalsFor(it) }
+    }
+
+    override suspend fun flagDuplicates(signals: Map<Long, PhotoSignals>): Map<Long, PhotoSignals> {
+        flagDuplicatesCalls++
+        return signals.mapValues { (id, s) ->
+            if (id in duplicateIds) s.copy(flags = s.flags.copy(duplicate = true)) else s
+        }
+    }
+
+    override fun hashEmbedding(hash: Long): FloatArray = FloatArray(64) { -1f }
+
+    private fun signalsFor(photo: Photo) = PhotoSignals(
+        photoId = photo.id, hash = photo.id, category = Category.OTHER,
+        flags = flagsByPhotoId[photo.id] ?: Flags(), blurScore = 0f, lumaMean = 128f,
+        embedding = FloatArray(64) { -1f },
+    )
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ReviewViewModelSmartAlbumsTest {
+
+    /** Identity engine: score 0, rerank returns the input order. */
+    private object StubEngine : RustEngine {
+        override fun analyzeBatch(images: List<uniffi.photocleaner.FfiGrayImage>, metas: List<uniffi.photocleaner.FfiPhotoMeta>) =
+            throw UnsupportedOperationException()
+        override fun findDuplicates(hashes: List<ULong>) = emptyList<uniffi.photocleaner.FfiDuplicateGroup>()
+        override fun scorePhoto(category: uniffi.photocleaner.Category, confidence: Float, flags: uniffi.photocleaner.FfiFlags) = 0f
+        override suspend fun rerankDeck(
+            photoIds: List<ULong>,
+            embeddings: List<List<Float>>,
+            kept: List<List<Float>>,
+            deleted: List<List<Float>>,
+        ) = photoIds
+        override fun similarity(a: List<Float>, b: List<Float>) = 0f
+    }
+
+    /** Repository with a gallery/album split: [albumPhotoIds] is album 10's subset. */
+    private class ScannableRepository(
+        private val gallery: List<Photo>,
+        private val albumPhotoIds: List<Long>,
+    ) : PhotoRepository {
+        override suspend fun loadPhotos(albumId: Long?): Result<List<Photo>> =
+            Result.success(if (albumId == 10L) gallery.filter { it.id in albumPhotoIds } else gallery)
+
+        override suspend fun loadAlbums(): Result<List<Album>> =
+            Result.success(listOf(Album(10L, "Camera", albumPhotoIds.size, "content://media/1")))
+
+        override suspend fun trashPhotos(photos: List<Photo>) =
+            com.ilmu.photocleaner.data.DeletionResult.Success
+
+        override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int) = null
+    }
+
+    private val testDispatcher = UnconfinedTestDispatcher()
+    private val emittedOneShots = mutableListOf<ReviewOneShot>()
+    private var collectJob: Job? = null
+    private lateinit var viewModel: ReviewViewModel
+
+    private val gallery = listOf(
+        Photo(1L, "content://media/1", 1_000L, "one.jpg", 100L),
+        Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
+        Photo(3L, "content://media/3", 3_000L, "three.jpg", 300L),
+    )
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        collectJob?.cancel()
+        Dispatchers.resetMain()
+    }
+
+    private fun createViewModel(analyzer: PhotoAnalyzer): ReviewViewModel {
+        val vm = ReviewViewModel(
+            ScannableRepository(gallery, albumPhotoIds = listOf(1L, 2L)),
+            analyzer,
+            StubEngine,
+            defaultDispatcher = testDispatcher,
+        )
+        collectJob = CoroutineScope(testDispatcher).launch {
+            vm.oneShots.collect { emittedOneShots += it }
+        }
+        return vm
+    }
+
+    /** Current photo count of the [flag] smart album in the UI state. */
+    private fun count(flag: SmartAlbumFlag): Int =
+        viewModel.uiState.value.smartAlbums.first { it.flag == flag }.photoCount
+
+    @Test
+    fun `smart album counts appear as the scan classifies photos`() {
+        viewModel = createViewModel(
+            FlagsFakeAnalyzer(
+                flagsByPhotoId = mapOf(
+                    1L to Flags(blurry = true),
+                    2L to Flags(tooDark = true),
+                    3L to Flags(),
+                ),
+            )
+        )
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+
+        val smartAlbums = viewModel.uiState.value.smartAlbums
+        assertEquals(5, smartAlbums.size)
+        assertEquals(SmartAlbumFlag.entries, smartAlbums.map { it.flag })
+        assertEquals(1, count(SmartAlbumFlag.BLURRY))
+        assertEquals(1, count(SmartAlbumFlag.TOO_DARK))
+        assertEquals(0, count(SmartAlbumFlag.DUPLICATE))
+    }
+
+    @Test
+    fun `duplicate count grows monotonically while the scan runs`() {
+        val gate = CompletableDeferred<Unit>()
+        viewModel = createViewModel(
+            FlagsFakeAnalyzer(
+                flagsByPhotoId = emptyMap(),
+                duplicateIds = setOf(1L, 2L),
+                gate = gate,
+            )
+        )
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+
+        // Photo 1 was delivered incrementally before the gate, so the
+        // Duplicates count is already live at 1 mid-scan.
+        assertTrue(viewModel.uiState.value.isScanning)
+        assertEquals(1, count(SmartAlbumFlag.DUPLICATE))
+
+        gate.complete(Unit)
+
+        assertEquals(2, count(SmartAlbumFlag.DUPLICATE))
+        assertEquals(100, viewModel.uiState.value.scanProgress)
+        assertFalse(viewModel.uiState.value.isScanning)
+    }
+
+    @Test
+    fun `restart clears smart album counts`() {
+        viewModel = createViewModel(
+            FlagsFakeAnalyzer(
+                flagsByPhotoId = mapOf(
+                    1L to Flags(blurry = true),
+                    2L to Flags(tooDark = true),
+                    3L to Flags(),
+                ),
+            )
+        )
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        assertEquals(1, count(SmartAlbumFlag.BLURRY))
+
+        // The reset itself is only observable mid-flight: restart clears the
+        // counts, then legitimately restarts the scan, which recomputes them
+        // from the cleared cache — so we assert on the emission history.
+        val states = mutableListOf<ReviewUiState>()
+        val statesJob = CoroutineScope(testDispatcher).launch {
+            viewModel.uiState.collect { states += it }
+        }
+        viewModel.onEvent(ReviewEvent.Restart)
+        statesJob.cancel()
+
+        // The reset fired: no old-session counts leak into the new session's
+        // initial state.
+        assertTrue(states.any { it.smartAlbums.isEmpty() })
+        // And the restarted scan repopulates the counts from scratch.
+        assertEquals(1, count(SmartAlbumFlag.BLURRY))
+    }
+}

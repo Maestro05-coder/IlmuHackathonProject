@@ -17,7 +17,9 @@ import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
 import com.ilmu.photocleaner.domain.ReviewScope
+import com.ilmu.photocleaner.domain.SmartAlbum
 import com.ilmu.photocleaner.domain.SmartAlbumFlag
+import com.ilmu.photocleaner.domain.has
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -136,6 +138,7 @@ class ReviewViewModel(
                 signals = emptyMap(),
                 isScanning = false,
                 scanProgress = 0,
+                smartAlbums = emptyList(),
             )
         }
         if (granted) {
@@ -149,6 +152,20 @@ class ReviewViewModel(
         if (galleryTotal > 0) {
             val done = signalsCache.size.coerceAtMost(galleryTotal)
             _uiState.update { it.copy(scanProgress = done * 100 / galleryTotal) }
+        }
+        // Single choke point for the smart-album counts: this runs on every
+        // partial result and progress refresh in both scan and album paths.
+        refreshSmartAlbums()
+    }
+
+    /** Recomputes the smart-album counts from the shared signals cache. */
+    private fun refreshSmartAlbums() {
+        _uiState.update {
+            it.copy(
+                smartAlbums = SmartAlbumFlag.entries.map { flag ->
+                    SmartAlbum(flag, signalsCache.values.count { s -> s.flags.has(flag) })
+                }
+            )
         }
     }
 
@@ -179,6 +196,15 @@ class ReviewViewModel(
                     // what it already analyzed.
                     onPartialResults = { partial ->
                         signalsCache.putAll(partial)
+                        // WHY flag per chunk: duplicate flags are gallery-wide
+                        // relations (a WhatsApp photo can pair with a Camera
+                        // one); flagging per chunk keeps the Duplicates count
+                        // live during the scan instead of popping in at 100%.
+                        // Cost is one findDuplicates over the hash list per
+                        // 100-photo chunk — cheap Rust sort/group work.
+                        val flagged = analyzer.flagDuplicates(HashMap(signalsCache))
+                        signalsCache.clear()
+                        signalsCache.putAll(flagged)
                         refreshScanProgress()
                     },
                 )
@@ -189,6 +215,10 @@ class ReviewViewModel(
                 signalsCache.clear()
                 signalsCache.putAll(flagged)
                 _uiState.update { it.copy(isScanning = false, scanProgress = 100) }
+                // The final cache replace doesn't route through
+                // refreshScanProgress — refresh the counts here so the
+                // completion flags land in one recomposition.
+                refreshSmartAlbums()
             } catch (cancellation: CancellationException) {
                 // Paused or replaced — the resuming run picks up the rest.
                 throw cancellation
@@ -409,6 +439,10 @@ class ReviewViewModel(
                             analysisProgress = 100,
                         )
                     }
+                    // The album's final chunk may add cache entries no
+                    // partial delivered, and the scan is paused here — this
+                    // is the last count refresh before it resumes.
+                    refreshSmartAlbums()
                 }
             } catch (cancellation: CancellationException) {
                 // A newer session replaced this one — nothing stale is
@@ -613,6 +647,7 @@ class ReviewViewModel(
                 isAnalyzing = false,
                 isScanning = false,
                 scanProgress = 0,
+                smartAlbums = emptyList(),
                 deletionState = DeletionState.IDLE,
                 finished = false,
             )
