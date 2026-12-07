@@ -1,8 +1,8 @@
 package com.ilmu.photocleaner.data.rust
 
 import com.ilmu.photocleaner.data.DeletionResult
-import com.ilmu.photocleaner.data.GrayThumbnail
 import com.ilmu.photocleaner.data.PhotoRepository
+import com.ilmu.photocleaner.data.RgbThumbnail
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Category
 import com.ilmu.photocleaner.domain.Flags
@@ -22,7 +22,7 @@ import uniffi.photocleaner.NoHandle
 
 /** Fake repository: returns canned thumbnails per photo id. */
 private class FakeThumbnailRepository(
-    private val thumbnails: Map<Long, GrayThumbnail?>,
+    private val thumbnails: Map<Long, RgbThumbnail?>,
 ) : PhotoRepository {
     override suspend fun loadPhotos(albumId: Long?): Result<List<Photo>> =
         Result.success(emptyList())
@@ -32,7 +32,7 @@ private class FakeThumbnailRepository(
     override suspend fun trashPhotos(photos: List<Photo>): DeletionResult =
         DeletionResult.Success
 
-    override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): GrayThumbnail? =
+    override suspend fun loadRgbThumbnail(photo: Photo, maxEdgePx: Int): RgbThumbnail? =
         thumbnails[photo.id]
 
 }
@@ -82,10 +82,10 @@ private fun photo(id: Long) = Photo(
     sizeBytes = 1L,
 )
 
-private fun thumb() = GrayThumbnail(
+private fun thumb() = RgbThumbnail(
     width = 4,
     height = 4,
-    pixels = ByteArray(16) { 128.toByte() },
+    pixels = IntArray(16) { 0xFF808080.toInt() },
 )
 
 class FakePhotoAnalyzerTest {

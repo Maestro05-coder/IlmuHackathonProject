@@ -1,17 +1,14 @@
 package com.ilmu.photocleaner.data.mlkit
 
-import android.content.Context
-import android.net.Uri
+import android.graphics.Bitmap
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabel
 import com.google.mlkit.vision.label.ImageLabeler
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
-import com.ilmu.photocleaner.domain.Photo
+import com.ilmu.photocleaner.data.RgbThumbnail
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -25,9 +22,7 @@ import kotlin.coroutines.resumeWithException
  * labeler error — degrades to "photo not labeled": this class never
  * throws into the scan.
  */
-class MlKitCategoryClassifier(
-    private val context: Context,
-) : CategoryClassifier {
+class MlKitCategoryClassifier : CategoryClassifier {
 
     // WHY one client for the app's lifetime: labelers are reusable and
     // costly to create; photos are labeled sequentially per chunk, so a
@@ -36,12 +31,12 @@ class MlKitCategoryClassifier(
         ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
     }
 
-    override suspend fun classify(photos: List<Photo>): Map<Long, LabeledCategory> {
-        if (photos.isEmpty()) return emptyMap()
-        val labeled = HashMap<Long, LabeledCategory>(photos.size)
-        for (photo in photos) {
+    override suspend fun classify(images: Map<Long, RgbThumbnail>): Map<Long, LabeledCategory> {
+        if (images.isEmpty()) return emptyMap()
+        val labeled = HashMap<Long, LabeledCategory>(images.size)
+        for ((photoId, thumbnail) in images) {
             try {
-                label(photo)?.let { labeled[photo.id] = it }
+                label(thumbnail)?.let { labeled[photoId] = it }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Throwable) {
@@ -53,13 +48,18 @@ class MlKitCategoryClassifier(
     }
 
     /** Labels one photo, or null when it cannot be labeled. */
-    private suspend fun label(photo: Photo): LabeledCategory? {
-        // IO: fromFilePath decodes (EXIF-rotated) the photo — off the
-        // chunk's Default dispatcher.
-        val image = withContext(Dispatchers.IO) {
-            InputImage.fromFilePath(context, Uri.parse(photo.uri))
-        }
-        val labels = processAwait(image)
+    private suspend fun label(thumbnail: RgbThumbnail): LabeledCategory? {
+        // The thumbnail's pixels are already EXIF-upright from the shared
+        // bounded decode — no orientation handling and no file IO hop
+        // here (this class used to re-decode full-res via
+        // InputImage.fromFilePath).
+        val bitmap = Bitmap.createBitmap(
+            thumbnail.pixels,
+            thumbnail.width,
+            thumbnail.height,
+            Bitmap.Config.ARGB_8888,
+        )
+        val labels = processAwait(InputImage.fromBitmap(bitmap, 0))
         // Raw ML scores stop here — CategoryMappingConfig is THE one
         // translation layer to our Category + threshold.
         return CategoryMappingConfig.map(labels.map { it.text to it.confidence })

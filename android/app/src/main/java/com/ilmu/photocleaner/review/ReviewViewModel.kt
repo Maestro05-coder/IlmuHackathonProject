@@ -942,7 +942,7 @@ class ReviewViewModel(
                 val repository = MediaStorePhotoRepository(application)
                 ReviewViewModel(
                     repository,
-                    RustPhotoAnalyzer(repository, classifier = MlKitCategoryClassifier(application)),
+                    RustPhotoAnalyzer(repository, classifier = MlKitCategoryClassifier()),
                     UniFfiRustEngine(),
                     RoomClassificationCache(application),
                 )

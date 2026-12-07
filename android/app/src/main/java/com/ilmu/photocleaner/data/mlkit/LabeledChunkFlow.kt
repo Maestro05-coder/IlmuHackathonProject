@@ -1,6 +1,6 @@
 package com.ilmu.photocleaner.data.mlkit
 
-import com.ilmu.photocleaner.domain.Photo
+import com.ilmu.photocleaner.data.RgbThumbnail
 import com.ilmu.photocleaner.domain.PhotoSignals
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -31,9 +31,13 @@ class LabeledChunkFlow(
 ) {
 
     /**
-     * Delivers [rustResults] for [photos]: rust-partial → progress →
+     * Delivers [rustResults] for the chunk: rust-partial → progress →
      * classify → labeled-partial.
      *
+     * @param images the chunk's surviving shared decodes — EXIF-upright
+     *   [RgbThumbnail]s keyed by photo id. Photos whose decode failed are
+     *   absent and stay unlabeled (their rust fallback signal, already in
+     *   [rustResults], passes through untouched).
      * @param analyzed photo count including this chunk; [onProgress]
      *   receives `(analyzed, total)` exactly once, right after the Rust
      *   partial.
@@ -41,7 +45,7 @@ class LabeledChunkFlow(
      *   map for the chunk.
      */
     suspend fun deliver(
-        photos: List<Photo>,
+        images: Map<Long, RgbThumbnail>,
         rustResults: Map<Long, PhotoSignals>,
         analyzed: Int,
         total: Int,
@@ -56,7 +60,7 @@ class LabeledChunkFlow(
         if (classifier == null) return rustResults
         val labels = withContext(classifyDispatcher) {
             try {
-                classifier.classify(photos)
+                classifier.classify(images)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Throwable) {

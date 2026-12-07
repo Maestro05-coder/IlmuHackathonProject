@@ -2,6 +2,7 @@ package com.ilmu.photocleaner.data
 
 import androidx.exifinterface.media.ExifInterface
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class GrayscaleTest {
@@ -61,5 +62,32 @@ class GrayscaleTest {
         val bytes = grayscaleBytes(1, 1, 1, pixels)
 
         assertEquals(76f, (bytes[0].toInt() and 0xFF).toFloat())
+    }
+
+    @Test
+    fun `RgbThumbnail equals compares width height and pixel content`() {
+        val a = RgbThumbnail(2, 2, intArrayOf(1, 2, 3, 4))
+        val samePixels = RgbThumbnail(2, 2, intArrayOf(1, 2, 3, 4))
+        val differentPixels = RgbThumbnail(2, 2, intArrayOf(1, 2, 3, 5))
+        val differentWidth = RgbThumbnail(4, 1, intArrayOf(1, 2, 3, 4))
+        val differentHeight = RgbThumbnail(1, 4, intArrayOf(1, 2, 3, 4))
+
+        assertEquals(a, samePixels)
+        assertEquals(a.hashCode(), samePixels.hashCode())
+        assertNotEquals(a, differentPixels)
+        assertNotEquals(a, differentWidth)
+        assertNotEquals(a, differentHeight)
+    }
+
+    @Test
+    fun `RgbThumbnail equals is content-based not identity-based`() {
+        // The analyzer hands the SAME IntArray to grayscaleBytes — no
+        // copies — so two thumbnails over equal-but-distinct arrays must
+        // still compare equal.
+        val a = RgbThumbnail(1, 1, intArrayOf(0xFF112233.toInt()))
+        val b = RgbThumbnail(1, 1, intArrayOf(0xFF112233.toInt()))
+
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
     }
 }

@@ -1,6 +1,7 @@
 package com.ilmu.photocleaner.review
 
 import com.ilmu.photocleaner.data.PhotoRepository
+import com.ilmu.photocleaner.data.RgbThumbnail
 import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
 import com.ilmu.photocleaner.data.rust.RustEngine
 import com.ilmu.photocleaner.data.room.CachedClassification
@@ -115,7 +116,7 @@ private class PhotosRepository(private val photos: List<Photo>) : PhotoRepositor
     override suspend fun loadAlbums(): Result<List<Album>> = Result.success(emptyList())
     override suspend fun trashPhotos(photos: List<Photo>) =
         com.ilmu.photocleaner.data.DeletionResult.Success
-    override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int) = null
+    override suspend fun loadRgbThumbnail(photo: Photo, maxEdgePx: Int): RgbThumbnail? = null
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

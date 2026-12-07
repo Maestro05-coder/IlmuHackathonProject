@@ -59,17 +59,24 @@ fun grayscaleBytes(
 }
 
 /**
- * A decoded grayscale thumbnail with its dimensions, ready for the Rust
- * core (`FfiGrayImage` needs width/height alongside the row-major pixels).
+ * A decoded, EXIF-upright ARGB thumbnail: packed `0xAARRGGBB` ints,
+ * row-major with [width] ints per row.
+ *
+ * ONE shared bounded decode now feeds BOTH consumers — the Rust dHash
+ * (grayscale derived via [grayscaleBytes]) and the ML labeler — so a
+ * photo is never decoded twice per chunk.
+ *
+ * [pixels] is the SAME array handed to [grayscaleBytes] downstream —
+ * never copied; consumers must treat it as read-only.
  */
-data class GrayThumbnail(
+data class RgbThumbnail(
     val width: Int,
     val height: Int,
-    val pixels: ByteArray,
+    val pixels: IntArray,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
-        if (other !is GrayThumbnail) return false
+        if (other !is RgbThumbnail) return false
         return width == other.width && height == other.height && pixels.contentEquals(other.pixels)
     }
 

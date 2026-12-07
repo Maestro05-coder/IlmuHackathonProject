@@ -1,8 +1,8 @@
 package com.ilmu.photocleaner.data.mlkit
 
+import com.ilmu.photocleaner.data.RgbThumbnail
 import com.ilmu.photocleaner.domain.Category
 import com.ilmu.photocleaner.domain.Flags
-import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,7 +24,10 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class LabeledChunkFlowTest {
 
-    private val photos = listOf(photo(1L), photo(2L))
+    private val images: Map<Long, RgbThumbnail> = mapOf(
+        1L to thumbnail(1L),
+        2L to thumbnail(2L),
+    )
 
     /** Unlabeled Rust-side results (confidence 0f by convention). */
     private fun rustResults(): Map<Long, PhotoSignals> = mapOf(
@@ -38,7 +41,7 @@ class LabeledChunkFlowTest {
         // download: classify suspends until it completes.
         val gate = CompletableDeferred<Unit>()
         val classifier = object : CategoryClassifier {
-            override suspend fun classify(photos: List<Photo>): Map<Long, LabeledCategory> {
+            override suspend fun classify(images: Map<Long, RgbThumbnail>): Map<Long, LabeledCategory> {
                 gate.await()
                 return mapOf(1L to LabeledCategory(Category.FOOD, 0.9f))
             }
@@ -50,7 +53,7 @@ class LabeledChunkFlowTest {
 
         val job = launch {
             returned = flow.deliver(
-                photos = photos,
+                images = images,
                 rustResults = rustResults(),
                 analyzed = 2,
                 total = 5,
@@ -90,7 +93,7 @@ class LabeledChunkFlowTest {
         val progress = mutableListOf<Pair<Int, Int>>()
 
         val returned = flow.deliver(
-            photos = photos,
+            images = images,
             rustResults = rustResults(),
             analyzed = 2,
             total = 5,
@@ -109,7 +112,7 @@ class LabeledChunkFlowTest {
     @Test
     fun `a labeler failure degrades the chunk to its unlabeled partial`() = runTest {
         val classifier = object : CategoryClassifier {
-            override suspend fun classify(photos: List<Photo>): Map<Long, LabeledCategory> =
+            override suspend fun classify(images: Map<Long, RgbThumbnail>): Map<Long, LabeledCategory> =
                 throw IllegalStateException("Play Services unavailable")
         }
         val flow = LabeledChunkFlow(classifier, classifyDispatcher = StandardTestDispatcher(testScheduler))
@@ -117,7 +120,7 @@ class LabeledChunkFlowTest {
         val progress = mutableListOf<Pair<Int, Int>>()
 
         val returned = flow.deliver(
-            photos = photos,
+            images = images,
             rustResults = rustResults(),
             analyzed = 2,
             total = 5,
@@ -133,13 +136,45 @@ class LabeledChunkFlowTest {
         assertEquals(rustResults(), returned)
     }
 
-    private fun photo(id: Long) = Photo(
-        id = id,
-        uri = "content://media/$id",
-        dateTakenMillis = 0L,
-        dateModifiedMillis = 0L,
-        displayName = "p$id.jpg",
-        sizeBytes = 1L,
+    @Test
+    fun `a photo missing from the images map keeps its rust partial and stays unlabeled`() = runTest {
+        // Decode failure: photo 2 produced no thumbnail, so it is absent
+        // from the images map the classifier is handed.
+        var classifiedIds: List<Long>? = null
+        val classifier = object : CategoryClassifier {
+            override suspend fun classify(images: Map<Long, RgbThumbnail>): Map<Long, LabeledCategory> {
+                classifiedIds = images.keys.toList()
+                return mapOf(1L to LabeledCategory(Category.FOOD, 0.9f))
+            }
+        }
+        val flow = LabeledChunkFlow(classifier, classifyDispatcher = StandardTestDispatcher(testScheduler))
+        val partials = mutableListOf<Map<Long, PhotoSignals>>()
+
+        val returned = flow.deliver(
+            images = mapOf(1L to thumbnail(1L)),
+            rustResults = rustResults(),
+            analyzed = 2,
+            total = 5,
+            onProgress = { _, _ -> },
+            onPartialResults = { partials += it },
+        )
+
+        // The classifier never even saw the decode-failed photo…
+        assertEquals(listOf(1L), classifiedIds)
+        // …yet its rust partial was delivered and it stays unlabeled in the
+        // labeled partial (the analyzer's fallback signal persists).
+        assertEquals(2, partials.size)
+        assertEquals(rustResults().keys, partials[1].keys)
+        assertEquals(0f, partials[1].getValue(2L).confidence)
+        assertEquals(Category.FOOD, partials[1].getValue(1L).category)
+        assertEquals(partials[1], returned)
+    }
+
+    private fun thumbnail(id: Long) = RgbThumbnail(
+        width = 2,
+        height = 2,
+        // Distinct pixels per photo so content equality stays honest.
+        pixels = IntArray(4) { (id * 100L + it).toInt() },
     )
 
     private fun signals(id: Long) = PhotoSignals(

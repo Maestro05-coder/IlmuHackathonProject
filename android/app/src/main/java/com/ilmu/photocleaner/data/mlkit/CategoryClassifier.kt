@@ -1,7 +1,7 @@
 package com.ilmu.photocleaner.data.mlkit
 
+import com.ilmu.photocleaner.data.RgbThumbnail
 import com.ilmu.photocleaner.domain.Category
-import com.ilmu.photocleaner.domain.Photo
 
 /**
  * A photo's ML-assigned category with the raw model confidence attached.
@@ -18,8 +18,10 @@ data class LabeledCategory(
  * ML Kit label detection; a future CLIP-based classifier replaces it by
  * implementing this interface — call sites are the contract:
  *
- * - Input: the photos to classify (thumbnails/embeddings extracted internally).
- * - Output: a map from [Photo.id] to its [LabeledCategory].
+ * - Input: the shared bounded decodes for the chunk — EXIF-upright
+ *   [RgbThumbnail]s keyed by photo id (photos whose decode failed are
+ *   simply absent; they stay unlabeled).
+ * - Output: a map from photo id to its [LabeledCategory].
  * - Photos that cannot be labeled are simply absent from the map
  *   (an empty map = nothing labeled).
  *
@@ -27,5 +29,5 @@ data class LabeledCategory(
  * and must never mutate the input.
  */
 interface CategoryClassifier {
-    suspend fun classify(photos: List<Photo>): Map<Long, LabeledCategory>
+    suspend fun classify(images: Map<Long, RgbThumbnail>): Map<Long, LabeledCategory>
 }

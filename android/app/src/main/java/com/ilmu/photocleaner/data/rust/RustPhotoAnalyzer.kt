@@ -1,5 +1,6 @@
 package com.ilmu.photocleaner.data.rust
 
+import com.ilmu.photocleaner.data.grayscaleBytes
 import com.ilmu.photocleaner.data.mlkit.CategoryClassifier
 import com.ilmu.photocleaner.data.mlkit.LabeledChunkFlow
 import com.ilmu.photocleaner.domain.Category
@@ -80,17 +81,22 @@ class RustPhotoAnalyzer(
         val results = HashMap<Long, PhotoSignals>(photos.size)
         var analyzed = 0
         for (chunk in photos.chunked(CHUNK_SIZE)) {
-            // IO: MediaStore decode. Failures degrade to the fallback below.
+            // IO: ONE bounded MediaStore decode per photo — the same
+            // thumbnail pixels feed the Rust dHash (via grayscaleBytes)
+            // and the labeler. Failures degrade to the fallback below.
             val thumbnails = withContext(Dispatchers.IO) {
                 chunk.mapNotNull { photo ->
-                    repository.loadGrayscaleThumbnail(photo)?.let { photo to it }
+                    repository.loadRgbThumbnail(photo)?.let { photo to it }
                 }
             }
+            // WHY stride = width and this exact grayscaleBytes call: it
+            // produces byte-identical luma to the pre-merge pipeline, so
+            // the dHash — and with it the Room cache key — never shifts.
             val images = thumbnails.map { (_, thumb) ->
                 uniffi.photocleaner.FfiGrayImage(
                     width = thumb.width.toUInt(),
                     height = thumb.height.toUInt(),
-                    pixels = thumb.pixels,
+                    pixels = grayscaleBytes(thumb.width, thumb.height, thumb.width, thumb.pixels),
                 )
             }
             val metas = thumbnails.map { (_, thumb) ->
@@ -99,6 +105,9 @@ class RustPhotoAnalyzer(
                     height = thumb.height.toUInt(),
                 )
             }
+            // Surviving decodes keyed by photo id: the labeler classifies
+            // these directly (decode-failed photos never reach it).
+            val classifyImages = thumbnails.associate { (photo, thumb) -> photo.id to thumb }
             val chunkResults = HashMap<Long, PhotoSignals>(chunk.size)
             if (images.isNotEmpty()) {
                 val analyses = withContext(Dispatchers.Default) {
@@ -129,7 +138,7 @@ class RustPhotoAnalyzer(
             // Play Services model download (see LabeledChunkFlow).
             analyzed += chunk.size
             val labeledChunk = labeledChunkFlow.deliver(
-                photos = chunk,
+                images = classifyImages,
                 rustResults = chunkResults,
                 analyzed = analyzed,
                 total = photos.size,

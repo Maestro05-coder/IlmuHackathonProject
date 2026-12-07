@@ -1,7 +1,7 @@
 package com.ilmu.photocleaner.review
 
 import com.ilmu.photocleaner.data.DeletionResult
-import com.ilmu.photocleaner.data.GrayThumbnail
+import com.ilmu.photocleaner.data.RgbThumbnail
 import com.ilmu.photocleaner.data.PhotoRepository
 import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
 import com.ilmu.photocleaner.data.rust.RustEngine
@@ -260,7 +260,7 @@ class ReviewViewModelTest {
             return trashResult
         }
 
-        override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): GrayThumbnail? = null
+        override suspend fun loadRgbThumbnail(photo: Photo, maxEdgePx: Int): RgbThumbnail? = null
 
     }
 

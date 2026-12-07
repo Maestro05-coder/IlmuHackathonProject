@@ -151,9 +151,16 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
             }
         }
 
-    override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int): GrayThumbnail? =
+    override suspend fun loadRgbThumbnail(photo: Photo, maxEdgePx: Int): RgbThumbnail? =
         withContext(Dispatchers.IO) {
             runCatching {
+                // WHY these decode parameters are FROZEN: the grayscale
+                // bytes derived from this thumbnail feed the Rust dHash,
+                // which keys the Room cache — any change to the bounds
+                // pass, the sampleSizeFor(…, maxEdgePx) call, the
+                // decodeStream, applyExifRotation or the getPixels stride
+                // changes the hash and silently invalidates every cached
+                // row (full-gallery re-analysis).
                 val uri = Uri.parse(photo.uri)
                 // Pass 1: bounds only, to compute the sample size.
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -175,7 +182,7 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
                 val stride = w
                 val pixels = IntArray(stride * h)
                 upright.getPixels(pixels, 0, stride, 0, 0, w, h)
-                GrayThumbnail(w, h, grayscaleBytes(w, h, stride, pixels))
+                RgbThumbnail(w, h, pixels)
             }.getOrNull()
         }
 

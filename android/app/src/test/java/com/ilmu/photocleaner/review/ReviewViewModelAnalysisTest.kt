@@ -1,6 +1,7 @@
 package com.ilmu.photocleaner.review
 
 import com.ilmu.photocleaner.data.PhotoRepository
+import com.ilmu.photocleaner.data.RgbThumbnail
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Category
 import com.ilmu.photocleaner.domain.Flags
@@ -449,7 +450,7 @@ private class ScannableRepository(
     override suspend fun trashPhotos(photos: List<Photo>) =
         com.ilmu.photocleaner.data.DeletionResult.Success
 
-    override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int) = null
+    override suspend fun loadRgbThumbnail(photo: Photo, maxEdgePx: Int): RgbThumbnail? = null
 }
 
 /** Minimal repository stub loading a fixed photo list. */
@@ -464,6 +465,6 @@ private class FakePhotoRepositoryStub(
     override suspend fun trashPhotos(photos: List<Photo>) =
         com.ilmu.photocleaner.data.DeletionResult.Success
 
-    override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int) = null
+    override suspend fun loadRgbThumbnail(photo: Photo, maxEdgePx: Int): RgbThumbnail? = null
 
 }

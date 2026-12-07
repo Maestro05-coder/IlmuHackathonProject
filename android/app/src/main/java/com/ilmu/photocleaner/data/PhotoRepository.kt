@@ -46,9 +46,12 @@ interface PhotoRepository {
     suspend fun trashPhotos(photos: List<Photo>): DeletionResult
 
     /**
-     * Loads a downsampled, EXIF-upright grayscale thumbnail: row-major u8,
-     * longest edge ≤ [maxEdgePx] (default 256 — smaller hurts the dHash,
-     * bigger wastes decode time). Returns `null` on decode failure.
+     * Loads a downsampled, EXIF-upright ARGB thumbnail: packed
+     * `0xAARRGGBB` ints, row-major, longest edge ≤ [maxEdgePx]
+     * (default 256 — smaller hurts the dHash, bigger wastes decode
+     * time). ONE bounded decode per photo feeds both the Rust dHash
+     * (via [grayscaleBytes]) and the ML labeler. Returns `null` on
+     * decode failure.
      */
-    suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int = 256): GrayThumbnail?
+    suspend fun loadRgbThumbnail(photo: Photo, maxEdgePx: Int = 256): RgbThumbnail?
 }
