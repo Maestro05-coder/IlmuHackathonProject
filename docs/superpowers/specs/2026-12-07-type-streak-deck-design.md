@@ -60,8 +60,13 @@ means "same type" and only the threshold rationale changes.
 - Rust pure compute, `cargo fmt --check && cargo clippy && cargo test`
   green before commit; no binding regen (FFI untouched).
 - New threshold in `config.rs` with a `// WHY` comment.
-- Per-swipe cost stays O(remaining × clusters × dim), clusters ≪
-  labels in realistic sessions.
+- Per-swipe cost is O(labels²·dim + remaining·clusters·dim): the
+  pairwise label-clustering term dominates (final-review correction of
+  an earlier, too-optimistic O(remaining × clusters × dim) claim). At
+  today's 64-dim session scale that is ~50 ms release, pinned by
+  `one_thousand_labels_cluster_fast`; if CLIP raises dim or labels go
+  cross-session, switch to incremental clustering — union each new
+  label against existing centroids only.
 
 ## Approaches considered
 

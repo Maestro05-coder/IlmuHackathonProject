@@ -309,4 +309,41 @@ mod tests {
         let b = rerank(&cands, &labels).unwrap();
         assert_eq!(a, b);
     }
+
+    #[test]
+    fn one_thousand_labels_cluster_fast() {
+        // Perf pin (final-review finding): the pairwise label-clustering
+        // pass is O(labels^2 * dim) per rerank call. Measured: 1000 labels
+        // x 64-dim costs ~1s in a DEBUG test build; the shipped release
+        // .so is ~20x faster (~50ms), so this pins the debug number —
+        // an extra pairwise pass, per-pair allocations, or an accidental
+        // O(labels^3) blow past 2.5s immediately. Re-measure when CLIP
+        // raises dim or labels go cross-session.
+        let start = std::time::Instant::now();
+        let embedding = |seed: u64| -> Vec<f32> {
+            (0..64u64)
+                .map(|j| {
+                    let bit = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        ^ j.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                    if bit & 1 == 1 {
+                        1.0
+                    } else {
+                        -1.0
+                    }
+                })
+                .collect()
+        };
+        let labels = Labels {
+            kept: vec![],
+            deleted: (0..1000).map(embedding).collect(),
+        };
+        let cands: Vec<Candidate> = (1000..1500).map(|i| cand(i, &embedding(i))).collect();
+        let out = rerank(&cands, &labels).unwrap();
+        assert_eq!(out.len(), 500);
+        assert!(
+            start.elapsed().as_millis() < 2500,
+            "clustering 1000 labels took {:?}",
+            start.elapsed()
+        );
+    }
 }
