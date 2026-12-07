@@ -1,9 +1,12 @@
 package com.ilmu.photocleaner.data.rust
 
+import com.ilmu.photocleaner.data.mlkit.CategoryClassifier
+import com.ilmu.photocleaner.data.mlkit.mergeLabels
 import com.ilmu.photocleaner.domain.Category
 import com.ilmu.photocleaner.domain.Flags
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.photocleaner.Core
@@ -35,17 +38,32 @@ interface PhotoAnalyzer {
 
     /** 64-dim ±1 pseudo-embedding from the dHash bits (CLIP replacement until ML lands). */
     fun hashEmbedding(hash: Long): FloatArray
+
+    /**
+     * True when this analyzer also assigns ML categories (a
+     * [CategoryClassifier] rides along the Rust pass). The ViewModel's
+     * backfill rule keys off this: cached unlabeled rows only re-enter
+     * the scan when a labeler is active. Default false — the
+     * heuristic-only posture — so fakes and pre-ML behavior are unchanged.
+     */
+    val categorizes: Boolean get() = false
 }
 
 /**
  * Rust-backed analyzer: decode thumbnail on IO → grayscale → `analyzeBatch`
  * on Default, in chunks of [CHUNK_SIZE] so large galleries never load in one
- * go. Duplicate flagging goes through `findDuplicates`.
+ * go. Duplicate flagging goes through `findDuplicates`. When a
+ * [CategoryClassifier] is attached, each chunk's Rust results are enriched
+ * with ML labels (category + confidence) before delivery.
  */
 class RustPhotoAnalyzer(
     private val repository: com.ilmu.photocleaner.data.PhotoRepository,
     private val coreProvider: CoreProvider = { RustCore.core },
+    private val classifier: CategoryClassifier? = null,
 ) : PhotoAnalyzer {
+
+    /** True when an ML [CategoryClassifier] rides along the Rust pass. */
+    override val categorizes: Boolean get() = classifier != null
 
     override suspend fun analyze(
         photos: List<Photo>,
@@ -98,9 +116,28 @@ class RustPhotoAnalyzer(
                     )
                 }
             }
-            results.putAll(chunkResults)
+            // ML labels ride along after the Rust pass: category +
+            // confidence merge into the chunk's signals (flags, hash,
+            // embedding untouched — see mergeLabels). The classify call
+            // runs the whole chunk on Default; a labeler failure degrades
+            // the chunk to unlabeled, never cancels the scan.
+            val labeledChunk = classifier?.let { cls ->
+                val labels = withContext(Dispatchers.Default) {
+                    try {
+                        cls.classify(chunk)
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (_: Throwable) {
+                        // WHY swallowed: Play Services unavailable or a
+                        // labeler error — unlabeled photos beat a dead scan.
+                        emptyMap()
+                    }
+                }
+                mergeLabels(chunkResults, labels)
+            } ?: chunkResults
+            results.putAll(labeledChunk)
             // Incremental delivery: a cancelled run keeps every finished chunk.
-            onPartialResults(chunkResults)
+            onPartialResults(labeledChunk)
             // Progress counts every photo, decoded or not, so it reaches
             // (photos.size, photos.size) exactly.
             analyzed += chunk.size

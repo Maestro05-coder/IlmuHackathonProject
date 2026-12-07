@@ -35,6 +35,7 @@ private class FlagsFakeAnalyzer(
     private val flagsByPhotoId: Map<Long, Flags>,
     private val duplicateIds: Set<Long> = emptySet(),
     private val gate: CompletableDeferred<Unit>? = null,
+    override val categorizes: Boolean = false,
 ) : PhotoAnalyzer {
 
     /** Photo-id batches handed to [analyze] — pins what was (re-)analyzed. */
@@ -514,7 +515,8 @@ class ReviewViewModelSmartAlbumsTest {
         assertEquals(3, viewModel2.uiState.value.photos.size)
         val orderWithoutConfidence = viewModel2.uiState.value.photos.map { it.id }
 
-        // The order should be the same since 0f confidence falls back to CONFIDENCE_PLACEHOLDER
+        // The order should be the same since 0f confidence falls back to the
+        // unlabeled 0.5f fallback (Phase 0 behavior).
         assertEquals(orderWithConfidence, orderWithoutConfidence)
     }
 
@@ -639,5 +641,48 @@ class ReviewViewModelSmartAlbumsTest {
         // Unlabeled rows are seeded like any other today: no re-analysis
         // until a labeler exists (the ML backfill todo rule is Task 5).
         assertEquals(listOf(listOf(2L, 3L)), analyzer.batches)
+    }
+
+    @Test
+    fun `a later launch backfills only unlabeled photos when the labeler is active`() {
+        val analyzer = FlagsFakeAnalyzer(flagsByPhotoId = emptyMap(), categorizes = true)
+        // Everything is seeded from the cache; photos 1 and 3 are unlabeled.
+        val cache = FakeClassificationCache(
+            mapOf(
+                ClassificationModelVersion.CURRENT to mapOf(
+                    1L to cachedRow(gallery[0], labeled = false),
+                    2L to cachedRow(gallery[1], labeled = true),
+                    3L to cachedRow(gallery[2], labeled = false),
+                )
+            )
+        )
+        viewModel = createViewModel(analyzer, cache = cache)
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+
+        // The backfill rule: unlabeled seeded rows re-enter the scan when
+        // the analyzer categorizes — exactly those ids, nothing more.
+        assertEquals(listOf(listOf(1L, 3L)), analyzer.batches)
+    }
+
+    @Test
+    fun `a later launch with no labeler leaves unlabeled photos alone`() {
+        val analyzer = FlagsFakeAnalyzer(flagsByPhotoId = emptyMap(), categorizes = false)
+        // Same fixture as the backfill test: all seeded, half unlabeled —
+        // but the pre-ML posture keeps the "scan once, ever" guarantee.
+        val cache = FakeClassificationCache(
+            mapOf(
+                ClassificationModelVersion.CURRENT to mapOf(
+                    1L to cachedRow(gallery[0], labeled = false),
+                    2L to cachedRow(gallery[1], labeled = true),
+                    3L to cachedRow(gallery[2], labeled = false),
+                )
+            )
+        )
+        viewModel = createViewModel(analyzer, cache = cache)
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+
+        assertTrue(analyzer.batches.isEmpty())
     }
 }

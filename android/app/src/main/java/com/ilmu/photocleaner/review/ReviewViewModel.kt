@@ -10,6 +10,7 @@ import com.ilmu.photocleaner.data.ClassificationModelVersion
 import com.ilmu.photocleaner.data.DeletionResult
 import com.ilmu.photocleaner.data.MediaStorePhotoRepository
 import com.ilmu.photocleaner.data.PhotoRepository
+import com.ilmu.photocleaner.data.mlkit.MlKitCategoryClassifier
 import com.ilmu.photocleaner.data.room.CachedClassification
 import com.ilmu.photocleaner.data.room.ClassificationCache
 import com.ilmu.photocleaner.data.room.RoomClassificationCache
@@ -249,7 +250,14 @@ class ReviewViewModel(
             // computation below only sees the remainder.
             seedFromCache(all)
             refreshScanProgress()
-            val todo = all.filter { it.id !in signalsCache }
+            // ML backfill rule: a seeded row stored unlabeled re-enters the
+            // scan once the analyzer categorizes (its ML labels merge into
+            // the re-analysis); without a labeler the pre-ML "scan once,
+            // ever" guarantee stands. The album path keeps its own rule —
+            // unlabeled album photos are picked up here, by this scan.
+            val todo = all.filter {
+                it.id !in signalsCache || (analyzer.categorizes && it.id in unlabeledIds)
+            }
             if (todo.isEmpty()) {
                 _uiState.update { it.copy(isScanning = false, scanProgress = 100) }
                 return@launch
@@ -700,11 +708,11 @@ class ReviewViewModel(
 
     private fun scoreFor(signals: PhotoSignals?): Float {
         if (signals == null) return 0f
-        // Use the ML model confidence when available; fall back to placeholder
-        // value when confidence is 0 or when no ML results exist.
-        // WHY TODO(clip): 0.5f is a placeholder confidence until a CLIP classifier 
-        // replaces the heuristic-only pipeline.
-        val confidence = signals.confidence.takeIf { it > 0f } ?: CONFIDENCE_PLACEHOLDER
+        // WHY 0.5f fallback: confidence 0f means "no ML category" — an
+        // unlabeled photo scores exactly as it did in the Phase 0
+        // heuristic-only pipeline, so enabling ML never reshuffles the
+        // unlabeled deck.
+        val confidence = signals.confidence.takeIf { it > 0f } ?: 0.5f
         return engine.scorePhoto(
             category = uniffi.photocleaner.Category.valueOf(signals.category.name),
             confidence = confidence,
@@ -891,15 +899,12 @@ class ReviewViewModel(
     companion object {
         private const val ONE_SHOT_BUFFER = 16
 
-        // WHY TODO(clip): placeholder confidence — no real classifier yet.
-        private const val CONFIDENCE_PLACEHOLDER = 0.5f
-
         fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val repository = MediaStorePhotoRepository(application)
                 ReviewViewModel(
                     repository,
-                    RustPhotoAnalyzer(repository),
+                    RustPhotoAnalyzer(repository, classifier = MlKitCategoryClassifier(application)),
                     UniFfiRustEngine(),
                     RoomClassificationCache(application),
                 )

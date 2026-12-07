@@ -92,6 +92,9 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.exifinterface)
 
+    // ML Kit on-device image labeling — the CategoryClassifier's engine.
+    implementation(libs.mlkit.image.labeling)
+
     // Room classification cache (entity persistence for ML results).
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
