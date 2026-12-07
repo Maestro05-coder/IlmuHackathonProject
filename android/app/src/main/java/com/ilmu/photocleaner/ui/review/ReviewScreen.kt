@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -394,7 +394,7 @@ private fun StackedCard(photo: Photo, scale: Float) {
                 scaleY = scale
                 alpha = 0.5f
             }
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RectangleShape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
         AsyncImage(

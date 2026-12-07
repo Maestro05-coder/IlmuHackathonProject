@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -177,7 +177,7 @@ internal fun BadgeRow(badges: List<String>, modifier: Modifier = Modifier) {
     ) {
         badges.take(MAX_BADGES).forEach { badge ->
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RectangleShape,
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             ) {
@@ -203,7 +203,8 @@ internal fun SwipeBadge(
     Text(
         text = text,
         color = color,
-        fontWeight = FontWeight.Black,
+        // ExtraBold is the heaviest bundled JetBrains Mono weight.
+        fontWeight = FontWeight.ExtraBold,
         fontSize = 28.sp,
         letterSpacing = 2.sp,
         modifier = modifier
@@ -211,12 +212,12 @@ internal fun SwipeBadge(
                 this.alpha = alpha
                 rotationZ = rotation
             }
-            .border(width = 3.dp, color = color, shape = RoundedCornerShape(8.dp))
+            .border(width = 3.dp, color = color, shape = RectangleShape)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     )
 }
 
-internal val CardShape = RoundedCornerShape(24.dp)
+internal val CardShape = RectangleShape
 private const val SWIPE_FRACTION = 0.3f
 private const val DRAG_REVEAL_DISTANCE = 250f
 private const val ROTATION_DIVISOR = 25f

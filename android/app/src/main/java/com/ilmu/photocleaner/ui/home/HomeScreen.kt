@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BlurOn
@@ -34,7 +34,7 @@ import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -143,7 +143,7 @@ private fun PermissionCard(
     onRequest: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -200,7 +200,7 @@ private fun GalleryScanBar(progressPercent: Int) {
 
 
 @Composable
-private fun LoadingCard() {    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+private fun LoadingCard() {    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -216,7 +216,7 @@ private fun LoadingCard() {    ElevatedCard(modifier = Modifier.fillMaxWidth()) 
 
 @Composable
 private fun ErrorCard(message: String, onRetry: () -> Unit) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -247,7 +247,7 @@ private fun ErrorCard(message: String, onRetry: () -> Unit) {
 
 @Composable
 private fun AllPhotosCard(photoCount: Int, onStartReview: () -> Unit) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -282,7 +282,7 @@ private fun AlbumsCard(
     albums: List<Album>,
     onAlbumSelected: (Album) -> Unit,
 ) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -303,7 +303,7 @@ private fun AlbumRow(album: Album, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RectangleShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -317,7 +317,7 @@ private fun AlbumRow(album: Album, onClick: () -> Unit) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(8.dp)),
+                    .clip(RectangleShape),
             )
         } else {
             Icon(
@@ -351,7 +351,7 @@ private fun SmartAlbumsCard(
     onFlagSelected: (SmartAlbumFlag) -> Unit,
     onCategorySelected: (Category) -> Unit,
 ) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -404,7 +404,7 @@ private fun SmartAlbumRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RectangleShape)
             .let { if (enabled) it.clickable(onClick = onClick) else it }
             .padding(horizontal = 4.dp, vertical = 8.dp)
             .let { if (!enabled) it.alpha(0.38f) else it },
@@ -453,7 +453,7 @@ private fun CategorySmartAlbumRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RectangleShape)
             .let { if (enabled) it.clickable(onClick = onClick) else it }
             .padding(horizontal = 4.dp, vertical = 8.dp)
             .let { if (!enabled) it.alpha(0.38f) else it },

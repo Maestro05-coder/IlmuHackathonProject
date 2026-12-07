@@ -2,32 +2,57 @@ package com.ilmu.photocleaner.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val LightColorScheme = androidx.compose.material3.lightColorScheme(
-    primary = Color(0xFF006D43),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFF97F7B6),
-    onPrimaryContainer = Color(0xFF00210F),
-    secondary = Color(0xFF4E6355),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFD0E8D6),
-    onSecondaryContainer = Color(0xFF0B1F14),
-    error = Color(0xFFBA1A1A),
-    onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFFFDAD6),
-    onErrorContainer = Color(0xFF410002),
-)
+/**
+ * Black + navy "instrument panel" scheme (UI-test restyle, Dec 2026).
+ *
+ * WHY one dark scheme: the brief is a true-black background with navy
+ * surfaces — there is no sensible light variant, so the app is dark-only
+ * and the system light setting is ignored (see Theme.kt).
+ *
+ * Error red is semantic (delete), not part of the look.
+ */
+val TerminalColorScheme = androidx.compose.material3.darkColorScheme(
+    // Accent: navy-blue bright enough to read as text on black.
+    primary = Color(0xFF5B8DEF),
+    onPrimary = Color(0xFF000A1F),
+    primaryContainer = Color(0xFF1E3A5F),
+    onPrimaryContainer = Color(0xFFB7CCF0),
 
-val DarkColorScheme = androidx.compose.material3.darkColorScheme(
-    primary = Color(0xFF7CDB9C),
-    onPrimary = Color(0xFF00391E),
-    primaryContainer = Color(0xFF00522D),
-    onPrimaryContainer = Color(0xFF97F7B6),
-    secondary = Color(0xFFB4CCBA),
-    onSecondary = Color(0xFF1F3528),
-    secondaryContainer = Color(0xFF354B3D),
-    onSecondaryContainer = Color(0xFFD0E8D6),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A),
-    onErrorContainer = Color(0xFFFFDAD6),
+    secondary = Color(0xFF4A7BD0),
+    onSecondary = Color(0xFF000A1F),
+    secondaryContainer = Color(0xFF12274A),
+    onSecondaryContainer = Color(0xFFB7CCF0),
+
+    tertiary = Color(0xFF4A7BD0),
+    onTertiary = Color(0xFF000A1F),
+    tertiaryContainer = Color(0xFF12274A),
+    onTertiaryContainer = Color(0xFFB7CCF0),
+
+    // True black background, navy panels.
+    background = Color(0xFF000000),
+    onBackground = Color(0xFFE8EEF7),
+    surface = Color(0xFF0B1B33),
+    onSurface = Color(0xFFE8EEF7),
+    surfaceVariant = Color(0xFF12274A),
+    onSurfaceVariant = Color(0xFF8FA3C4),
+    surfaceContainerLowest = Color(0xFF050D1A),
+    surfaceContainerLow = Color(0xFF0B1B33),
+    surfaceContainer = Color(0xFF0B1B33),
+    surfaceContainerHigh = Color(0xFF12274A),
+    surfaceContainerHighest = Color(0xFF1E3A5F),
+
+    // 1dp borders and dividers.
+    outline = Color(0xFF1E3A5F),
+    outlineVariant = Color(0xFF1E3A5F),
+
+    // Inverse roles: snackbars and similar insets stay legible.
+    inverseSurface = Color(0xFFE8EEF7),
+    inverseOnSurface = Color(0xFF0B1B33),
+    inversePrimary = Color(0xFF5B8DEF),
+
+    // Delete semantics only.
+    error = Color(0xFFE2574C),
+    onError = Color(0xFF1A0000),
+    errorContainer = Color(0xFF3A1410),
+    onErrorContainer = Color(0xFFFFD9D5),
 )
