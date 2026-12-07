@@ -14,14 +14,16 @@ moved to the system trash — recoverable, confirmed, and undoable.
 - Album picker (whole gallery or any album: Camera, WhatsApp, Screenshots, …)
 - Swipe review loop with progress and undo
 - Safe, trash-first batch deletion via MediaStore
+- Rust core (UniFFI): on-device whole-gallery background scan with a global
+  progress bar, duplicate/blurry/dark flags, junk-first deck ordering, and
+  swipe-based personalization (`rerank()`)
 - Fully on-device — photos never leave the phone
 
 ## What's next
 
-- ML auto-categorization (people, food, screenshots, memes, documents, pets,
-  scenery) via ONNX/CLIP, plus quality flags (blurry, dark, duplicates)
-- Rust core (UniFFI) for hashing, blur scoring, duplicate detection, and
-  swipe-based personalization (`rerank()`)
+- Smart albums (Duplicates ×N, Blurry ×N, then Food/People/Documents via ML)
+  — see `docs/superpowers/specs/2026-12-07-smart-albums-design.md`
+- Natural-language search ("food") via CLIP embeddings (same design, Phase 3)
 - See [`AGENTS.md`](AGENTS.md) for the full architecture plan
 
 ## Getting Started

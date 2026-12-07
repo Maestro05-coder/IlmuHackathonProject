@@ -8,7 +8,7 @@ Guidance for AI agents (and humans) working in this repo. This extends
 An Android app (Kotlin + Jetpack Compose, Rust core via UniFFI) that lets users
 review their gallery like Tinder: pick an album (or the whole gallery), swipe
 **left to delete / right to keep**, with ML auto-categorization
-(people, food, screenshots, memes, documents, pets, scenery…) plus quality
+(people, food, memes, documents, pets, scenery…) plus quality
 flags (blurry, too dark/bright, duplicate) so users can jump straight to the
 junk — e.g., "all 400 screenshots" — and clear them in seconds.
 
@@ -110,8 +110,8 @@ docs/             # ADRs, model notes, threshold rationale, benchmarks
 - Inputs: compressed thumbnail bytes (or raw dimensions/EXIF metadata), never
   full-res bitmaps. The classifier output the bridge exposes is
   category + raw score + embedding vector.
-- **Heuristics before inference**: screenshot dimensions (e.g., no EXIF, exact
-  aspect ratios), perceptual-hash duplicates, blur/darkness scoring run first.
+- **Heuristics before inference**: perceptual-hash duplicates and
+  blur/darkness scoring run first.
 - **`rerank()` / similarity function** — compares candidate photos' embeddings
   against embeddings of photos the user kept or deleted, re-ordering the
   remaining deck per session. Natural-language search (text embedding vs.
@@ -129,7 +129,7 @@ docs/             # ADRs, model notes, threshold rationale, benchmarks
   into Rust is a later option — keep call sites thin enough to swap.
 - Quantized int8 models bundled as assets or checksum-verified download;
   inference batched over thumbnails, progress state surfaced in UI.
-- `Category` (people, food, screenshots, memes, documents, pets, scenery,
+- `Category` (people, food, memes, documents, pets, scenery,
   other) plus a `Flags` set (blurry, too dark/bright, duplicate,
   near-duplicate) — a photo has one category and many flags. Keep the Kotlin
   domain models and any Rust-side enums in sync, covered by tests on both
@@ -170,8 +170,10 @@ docs/             # ADRs, model notes, threshold rationale, benchmarks
 2. **Classification is eager per album, lazy per gallery.** Classify a small
    album on entry; the whole-gallery scan runs progressively in the background
    and populates the category screen as results arrive.
-3. **Heuristics-first pipeline.** Cheap signals (dimensions, EXIF absence,
-   hash duplicates, blur/darkness) filter before CLIP inference.
+3. **Heuristics-first pipeline.** Cheap signals (hash duplicates,
+   blur/darkness) filter before ML inference. (The screenshot
+   dimension/EXIF heuristic and its category were removed Dec 2026 —
+   OS galleries already expose a Screenshots album.)
 4. **Cache everything, keyed by content hash + model version, embeddings
    included** so the model upgrading doesn't invalidate cache silently, and
    users don't pay re-classification costs.
@@ -187,15 +189,25 @@ docs/             # ADRs, model notes, threshold rationale, benchmarks
 - Work happens on local branch `rust/core-phases`, pushed to GitHub as
   `rust-additions`. **Never push `main`.**
   `git push origin rust/core-phases:rust-additions`
-- The Rust core (roadmap phases 0–6) is complete: 72/72 tests, fmt/clippy
-  clean. The `.so` ships in the APK via `scripts/build-rust-android.sh`
-  and the UniFFI/JNA bridge (`data/rust/RustCore.kt`).
-- Active work: executing
-  `docs/superpowers/plans/2026-12-04-rust-review-integration.md`
-  (7 TDD tasks wiring the analyzer into the review flow). Session-handoff
-  notes with env cheat-sheet and refinements:
-  `docs/superpowers/plans/2026-12-06-session-handoff.md`.
+- The Rust core and its review-flow integration are COMPLETE and shipping
+  in the debug APK: whole-gallery background scan with a global progress
+  bar (all screens) + foreground-service notification, junk-first deck
+  ordering, duplicate/blur/dark badges, swipe-based `rerank()`. 65/65 Rust
+  tests, all Kotlin tests green.
+- The screenshot category was REMOVED (design record:
+  `docs/superpowers/specs/2026-12-07-immediate-navigation-remove-screenshot-design.md`)
+  — `Category` is 7 variants on both sides of the FFI.
+- **Next up: Phase 0 of the smart-albums design**
+  (`docs/superpowers/specs/2026-12-07-smart-albums-design.md`) — smart
+  albums on the home screen from the flag signals; ML (Food/People) in
+  later phases. Write a plan into `docs/superpowers/plans/` before
+  implementing it.
 - Kotlin-side rule: the ViewModel is the only caller of `RustEngine`/`Core`.
   Compose code never touches the bridge.
+- UniFFI bindings in `android/app/src/main/java/uniffi/` are committed but
+  NEVER hand-edited — regenerate after Rust FFI changes:
+  `cd rust/photocleaner-core && cargo run --bin uniffi-bindgen -- generate --library /abs/path/rust/target/debug/libphotocleaner_core.so --language kotlin --out-dir /abs/path/rust/bindings`,
+  then copy over `uniffi/photocleaner/photocleaner.kt`. Use absolute paths
+  (the relative form from older docs misses `../target`).
 - Env: `JAVA_HOME=/home/maestro05/tools/jdk17`,
   `ANDROID_HOME=/home/maestro05/Android/Sdk`, cargo at `~/.cargo/bin`.
