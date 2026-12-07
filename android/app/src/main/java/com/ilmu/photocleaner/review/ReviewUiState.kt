@@ -2,6 +2,7 @@ package com.ilmu.photocleaner.review
 
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
+import com.ilmu.photocleaner.domain.ReviewScope
 import com.ilmu.photocleaner.domain.SwipeDecision
 
 /** Progress of the batch deletion request. */
@@ -20,8 +21,8 @@ data class ReviewUiState(
     val isLoading: Boolean = false,
     /** Albums found in the gallery (Camera, WhatsApp Images, …), largest first. */
     val albums: List<Album> = emptyList(),
-    /** The album under review; `null` means the whole gallery. */
-    val selectedAlbum: Album? = null,
+    /** The scope under review; `null` means the whole gallery. */
+    val selectedScope: ReviewScope? = null,
     val photos: List<Photo> = emptyList(),
     val currentIndex: Int = 0,
     val keptIds: Set<Long> = emptySet(),
@@ -56,7 +57,12 @@ data class ReviewUiState(
 
     /** Name of the scope under review, shown in the review screen's app bar. */
     val reviewScopeName: String
-        get() = selectedAlbum?.displayName ?: "All photos"
+        get() = when (selectedScope) {
+            is ReviewScope.Album -> selectedScope.album.displayName
+            is ReviewScope.Gallery -> "All photos"
+            is ReviewScope.Flag -> selectedScope.flag.label
+            null -> "All photos"
+        }
 
     val reviewedCount: Int
         get() = currentIndex.coerceAtMost(photos.size)

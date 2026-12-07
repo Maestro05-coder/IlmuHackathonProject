@@ -8,6 +8,7 @@ import com.ilmu.photocleaner.domain.Category
 import com.ilmu.photocleaner.domain.Flags
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
+import com.ilmu.photocleaner.domain.ReviewScope
 import com.ilmu.photocleaner.domain.SwipeDirection
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -147,7 +148,7 @@ class ReviewViewModelDeckOrderTest {
             defaultDispatcher = testDispatcher,
         )
         viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
-        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 3, "content://media/1")))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", 3, "content://media/1"))))
     }
 
     @Test

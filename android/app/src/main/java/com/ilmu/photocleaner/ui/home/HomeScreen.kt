@@ -45,6 +45,7 @@ import com.ilmu.photocleaner.R
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.review.ReviewEvent
 import com.ilmu.photocleaner.review.ReviewUiState
+import com.ilmu.photocleaner.domain.ReviewScope
 import com.ilmu.photocleaner.ui.permission.PhotoPermissionState
 
 /**
@@ -101,12 +102,12 @@ fun HomeScreen(
             else -> {
                 AllPhotosCard(
                     photoCount = state.galleryPhotoCount,
-                    onStartReview = { onEvent(ReviewEvent.SelectAlbum(null)) },
+                    onStartReview = { onEvent(ReviewEvent.SelectScope(ReviewScope.Gallery)) },
                 )
                 if (state.albums.isNotEmpty()) {
                     AlbumsCard(
                         albums = state.albums,
-                        onAlbumSelected = { onEvent(ReviewEvent.SelectAlbum(it)) },
+                        onAlbumSelected = { onEvent(ReviewEvent.SelectScope(ReviewScope.Album(it))) },
                     )
                 }
             }

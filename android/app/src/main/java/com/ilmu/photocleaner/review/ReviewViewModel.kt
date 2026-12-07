@@ -16,6 +16,8 @@ import com.ilmu.photocleaner.data.rust.UniFfiRustEngine
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
+import com.ilmu.photocleaner.domain.ReviewScope
+import com.ilmu.photocleaner.domain.SmartAlbumFlag
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -105,7 +107,7 @@ class ReviewViewModel(
         when (event) {
             is ReviewEvent.PermissionsChanged -> onPermissionsChanged(event.granted)
             ReviewEvent.ReloadPhotos -> reload()
-            is ReviewEvent.SelectAlbum -> onSelectAlbum(event.album)
+            is ReviewEvent.SelectScope -> onSelectScope(event.scope)
             is ReviewEvent.Swipe -> onSwipe(event.direction)
             ReviewEvent.UndoLastSwipe -> undoLastSwipe()
             ReviewEvent.ApplyDeletions -> applyDeletions()
@@ -125,7 +127,7 @@ class ReviewViewModel(
             it.copy(
                 permissionGranted = granted,
                 albums = emptyList(),
-                selectedAlbum = null,
+                selectedScope = null,
                 photos = emptyList(),
                 currentIndex = 0,
                 keptIds = emptySet(),
@@ -214,7 +216,7 @@ class ReviewViewModel(
                         it.copy(
                             isLoading = false,
                             albums = albums,
-                            selectedAlbum = null,
+                            selectedScope = null,
                             photos = emptyList(),
                             currentIndex = 0,
                             keptIds = emptySet(),
@@ -236,11 +238,25 @@ class ReviewViewModel(
         }
     }
 
+    private fun onSelectScope(scope: ReviewScope?) {
+        when (scope) {
+            ReviewScope.Gallery -> onSelectAlbum(null)
+            is ReviewScope.Album -> onSelectAlbum(scope.album)
+            is ReviewScope.Flag -> {
+                // Flag case routes through the gallery path for now
+                onSelectAlbum(null)
+            }
+            null -> onSelectAlbum(null)
+        }
+    }
+
     private fun onSelectAlbum(album: Album?) {
         if (_uiState.value.isLoading) return
         // Re-entering the same album: keep any in-flight classification
         // running instead of cancelling it — no restart-from-zero friction.
-        val sameAlbum = sessionActive && album?.id == _uiState.value.selectedAlbum?.id
+        val sameAlbum = sessionActive && album?.id == _uiState.value.selectedScope?.let { 
+            (it as? ReviewScope.Album)?.album?.id 
+        }
         sessionActive = true
         if (!sameAlbum) {
             sessionGeneration++
@@ -252,7 +268,9 @@ class ReviewViewModel(
             _uiState.update { it.copy(isScanning = false) }
         }
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null, selectedAlbum = album) }
+            // Set the selectedScope based on the album parameter
+            val selectedScope = if (album == null) ReviewScope.Gallery else ReviewScope.Album(album)
+            _uiState.update { it.copy(isLoading = true, error = null, selectedScope = selectedScope) }
             repository.loadPhotos(album?.id)
                 .onSuccess { photos ->
                     _uiState.update {
@@ -292,7 +310,12 @@ class ReviewViewModel(
             loadAlbums()
             return
         }
-        val album = _uiState.value.selectedAlbum
+        val album = _uiState.value.selectedScope?.let { 
+            when (it) {
+                is ReviewScope.Album -> it.album
+                else -> null
+            }
+        }
         if (_uiState.value.isLoading) return
         sessionGeneration++
         analysisJob?.cancel()
@@ -580,7 +603,7 @@ class ReviewViewModel(
         deckSnapshots.clear()
         _uiState.update {
             it.copy(
-                selectedAlbum = null,
+                selectedScope = null,
                 photos = emptyList(),
                 currentIndex = 0,
                 keptIds = emptySet(),

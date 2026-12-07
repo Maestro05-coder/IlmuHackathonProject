@@ -6,6 +6,7 @@ import com.ilmu.photocleaner.domain.Category
 import com.ilmu.photocleaner.domain.Flags
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
+import com.ilmu.photocleaner.domain.ReviewScope
 import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
 import com.ilmu.photocleaner.data.rust.RustEngine
 import kotlinx.coroutines.CompletableDeferred
@@ -113,7 +114,7 @@ class ReviewViewModelAnalysisTest {
 
     private fun startSession() {
         viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
-        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", 2, "content://media/1"))))
     }
 
     @Test
@@ -155,7 +156,7 @@ class ReviewViewModelAnalysisTest {
         }
 
         viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
-        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", 2, "content://media/1"))))
 
         // Analysis is still suspended, but the user must already be navigating.
         assertTrue(viewModel.uiState.value.isAnalyzing)
@@ -171,7 +172,7 @@ class ReviewViewModelAnalysisTest {
         assertTrue(firstProgress > 0)
 
         // Go back out and pick the same album again.
-        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", 2, "content://media/1"))))
 
         assertEquals(firstCalls, analyzer.analyzeCalls)
         val state = viewModel.uiState.value
@@ -190,11 +191,11 @@ class ReviewViewModelAnalysisTest {
         }
 
         viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
-        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", 2, "content://media/1"))))
         assertTrue(viewModel.uiState.value.isAnalyzing)
 
         // Back out and re-enter while classification is still running.
-        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", 2, "content://media/1"))))
         gate.complete(Unit)
 
         // Two analyze runs total (gallery scan + this album's), and the
@@ -210,10 +211,10 @@ class ReviewViewModelAnalysisTest {
         assertEquals(100, viewModel.uiState.value.scanProgress)
 
         // Enter albums, back out, switch — the percentage must never reset.
-        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", 2, "content://media/1"))))
         assertEquals(100, viewModel.uiState.value.scanProgress)
         viewModel.onEvent(ReviewEvent.Restart)
-        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(20L, "Other", 2, "content://media/2")))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(20L, "Other", 2, "content://media/2"))))
         assertEquals(100, viewModel.uiState.value.scanProgress)
     }
 
@@ -242,7 +243,7 @@ class ReviewViewModelAnalysisTest {
 
         // Album entry: analysis of [2] grows the shared cache → at least 66%.
         // (The auto-resumed scan may already have cached more of [3].)
-        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", 2, "content://media/1"))))
         scanAnalyzer.completeAllGates()
         assertEquals(2, viewModel.uiState.value.signals.size)
         assertTrue(viewModel.uiState.value.scanProgress >= 66)
@@ -283,12 +284,12 @@ class ReviewViewModelAnalysisTest {
         }
 
         viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
-        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", 2, "content://media/1"))))
         // Analysis for the first album is suspended mid-flight.
         assertTrue(viewModel.uiState.value.isAnalyzing)
 
         // The user picks a different album; the stale analysis must never write.
-        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(20L, "Other", 2, "content://media/2")))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(20L, "Other", 2, "content://media/2"))))
         gate.complete(Unit)
 
         val state = viewModel.uiState.value
@@ -358,7 +359,7 @@ class ReviewViewModelAnalysisTest {
         // The user enters the album: its uncached photos ([2]) are analyzed
         // first — the scan is paused (and shown as paused), not restarted
         // from zero.
-        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", 2, "content://media/1"))))
         assertFalse(viewModel.uiState.value.isScanning)
         scanAnalyzer.completeAllGates()
         assertTrue(emittedOneShots.any { it is ReviewOneShot.NavigateToReview })

@@ -8,6 +8,7 @@ import com.ilmu.photocleaner.data.rust.RustEngine
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
+import com.ilmu.photocleaner.domain.ReviewScope
 import com.ilmu.photocleaner.domain.SwipeDecision
 import com.ilmu.photocleaner.domain.SwipeDirection
 import kotlinx.coroutines.CoroutineScope
@@ -72,7 +73,8 @@ class ReviewViewModelTest {
     /** Grants permission and enters a review session for [album] (all photos if null). */
     private fun startSession(album: Album?) {
         grantPermissionAndLoad()
-        viewModel.onEvent(ReviewEvent.SelectAlbum(album))
+        val scope = if (album == null) ReviewScope.Gallery else ReviewScope.Album(album)
+        viewModel.onEvent(ReviewEvent.SelectScope(scope))
     }
 
     @Test
@@ -90,7 +92,7 @@ class ReviewViewModelTest {
     fun `selecting album loads its photos and navigates to review`() {
         startSession(albums[0])
         val state = viewModel.uiState.value
-        assertEquals(albums[0], state.selectedAlbum)
+        assertEquals(ReviewScope.Album(albums[0]), state.selectedScope)
         assertEquals(photos, state.photos)
         // The album's photo load was filtered to the album (the gallery
         // scan may also have queried with null before/after — expected).
@@ -103,7 +105,7 @@ class ReviewViewModelTest {
     fun `selecting all photos loads whole gallery without album filter`() {
         startSession(null)
         val state = viewModel.uiState.value
-        assertNull(state.selectedAlbum)
+        assertEquals(ReviewScope.Gallery, state.selectedScope)
         assertEquals(photos, state.photos)
         assertTrue(repository.requestedAlbumIds.contains(null))
         assertTrue(emittedOneShots.contains(ReviewOneShot.NavigateToReview))
@@ -229,7 +231,7 @@ class ReviewViewModelTest {
         assertEquals(0, state.currentIndex)
         assertTrue(state.keptIds.isEmpty())
         // Restart returns to the album picker, not straight into a deck.
-        assertNull(state.selectedAlbum)
+        assertNull(state.selectedScope)
         assertTrue(state.photos.isEmpty())
         assertEquals(albums, state.albums)
     }
