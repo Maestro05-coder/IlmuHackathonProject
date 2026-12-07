@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -97,6 +98,27 @@ class ReviewViewModelSmartAlbumsTest {
         override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int) = null
     }
 
+    /** Repository whose gallery load ([loadPhotos] with `null`) always fails. */
+    private class FailingGalleryRepository(
+        private val gallery: List<Photo>,
+        private val albumPhotoIds: List<Long>,
+    ) : PhotoRepository {
+        override suspend fun loadPhotos(albumId: Long?): Result<List<Photo>> =
+            if (albumId == null) {
+                Result.failure(IllegalStateException("gallery unavailable"))
+            } else {
+                Result.success(gallery.filter { it.id in albumPhotoIds })
+            }
+
+        override suspend fun loadAlbums(): Result<List<Album>> =
+            Result.success(listOf(Album(10L, "Camera", albumPhotoIds.size, "content://media/1")))
+
+        override suspend fun trashPhotos(photos: List<Photo>) =
+            com.ilmu.photocleaner.data.DeletionResult.Success
+
+        override suspend fun loadGrayscaleThumbnail(photo: Photo, maxEdgePx: Int) = null
+    }
+
     private val testDispatcher = UnconfinedTestDispatcher()
     private val emittedOneShots = mutableListOf<ReviewOneShot>()
     private var collectJob: Job? = null
@@ -119,9 +141,12 @@ class ReviewViewModelSmartAlbumsTest {
         Dispatchers.resetMain()
     }
 
-    private fun createViewModel(analyzer: PhotoAnalyzer): ReviewViewModel {
+    private fun createViewModel(
+        analyzer: PhotoAnalyzer,
+        repository: PhotoRepository = ScannableRepository(gallery, albumPhotoIds = listOf(1L, 2L)),
+    ): ReviewViewModel {
         val vm = ReviewViewModel(
-            ScannableRepository(gallery, albumPhotoIds = listOf(1L, 2L)),
+            repository,
             analyzer,
             StubEngine,
             defaultDispatcher = testDispatcher,
@@ -296,5 +321,29 @@ class ReviewViewModelSmartAlbumsTest {
         assertFalse(uiState.isAnalyzing)
         assertEquals("Blurry", uiState.reviewScopeName)
         assertEquals(null, uiState.error)
+    }
+
+    @Test
+    fun `a flag scope whose gallery load fails still resets a stale album analysis`() {
+        val gate = CompletableDeferred<Unit>()
+        viewModel = createViewModel(
+            FlagsFakeAnalyzer(flagsByPhotoId = emptyMap(), gate = gate),
+            repository = FailingGalleryRepository(gallery, albumPhotoIds = listOf(1L, 2L)),
+        )
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        // Album entry: its analysis suspends at the gate with isAnalyzing = true.
+        viewModel.onEvent(
+            ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", 2, "content://media/1")))
+        )
+        assertTrue(viewModel.uiState.value.isAnalyzing)
+
+        // Switch to a flag scope whose gallery load fails: the stale
+        // isAnalyzing must not survive the failure.
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Flag(SmartAlbumFlag.BLURRY)))
+
+        val uiState = viewModel.uiState.value
+        assertFalse(uiState.isAnalyzing)
+        assertNotNull(uiState.error)
     }
 }

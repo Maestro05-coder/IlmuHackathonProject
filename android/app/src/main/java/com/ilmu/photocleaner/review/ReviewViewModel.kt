@@ -324,7 +324,13 @@ class ReviewViewModel(
                 }
                 .onFailure { throwable ->
                     _uiState.update {
-                        it.copy(isLoading = false, error = throwable.message ?: "Could not load photos")
+                        it.copy(
+                            // WHY isAnalyzing = false: same stuck-overlay
+                            // failure mode as the success path — a cancelled
+                            // album analysis rethrows without resetting it.
+                            isLoading = false, isAnalyzing = false,
+                            error = throwable.message ?: "Could not load photos",
+                        )
                     }
                 }
         }
