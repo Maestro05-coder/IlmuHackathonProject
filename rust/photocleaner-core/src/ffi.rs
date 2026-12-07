@@ -1,30 +1,20 @@
 //! UniFFI surface: the only code Kotlin touches. Thin wrappers over the
 //! pure modules — no logic here beyond batching and flag application.
 //!
-//! NOTE: this is the Phase 6 FFI contract; generated bindings live in
-//! `rust/bindings/` (never committed). ExifProvider is flattened to a
-//! `has_camera_exif: bool` because UniFFI passes data, not traits.
+//! NOTE: this is the FFI contract; generated bindings live in
+//! `android/app/src/main/java/uniffi/` (committed deliberately).
+//! The camera-EXIF signal was removed with the screenshot heuristic.
 
 use crate::config::{
     BLUR_VARIANCE_THRESHOLD, BRIGHTNESS_LUMA_MEAN_THRESHOLD, DARKNESS_LUMA_MEAN_THRESHOLD,
 };
 use crate::duplicates::find_duplicates as core_find_duplicates;
 use crate::error::CoreError;
-use crate::heuristics::{detect_category, Category, Flags as CoreFlags, NoCameraExif};
+use crate::heuristics::{Category, Flags as CoreFlags};
 use crate::quality::{blur_score, mean_luminance};
 use crate::rerank::{rerank as core_rerank, Candidate, Labels};
 use crate::scoring::{score as core_score, ScoreInput};
 use crate::{hashing, similarity};
-
-/// Static EXIF providers for the flattened bool — no allocation needed.
-static NO_EXIF: NoCameraExif = NoCameraExif;
-struct CameraExif;
-impl crate::heuristics::ExifProvider for CameraExif {
-    fn has_camera_exif(&self) -> bool {
-        true
-    }
-}
-static CAMERA_EXIF: CameraExif = CameraExif;
 
 /// A grayscale thumbnail: row-major u8 pixels, `width * height` long.
 #[derive(uniffi::Record, Debug, Clone)]
@@ -34,12 +24,11 @@ pub struct FfiGrayImage {
     pub pixels: Vec<u8>,
 }
 
-/// The metadata signals per photo (flattened EXIF trait).
+/// The metadata signals per photo.
 #[derive(uniffi::Record, Debug, Clone)]
 pub struct FfiPhotoMeta {
     pub width: u32,
     pub height: u32,
-    pub has_camera_exif: bool,
 }
 
 /// Flags, flat for the bridge (mirrors Kotlin `Flags`).
@@ -61,7 +50,7 @@ pub struct FfiPhotoAnalysis {
     pub blur_score: f32,
     /// Mean luminance 0–255.
     pub luma_mean: f32,
-    /// Heuristic category (screenshot or other).
+    /// Heuristic category — Other until ML (CLIP) lands.
     pub category: Category,
     /// Quality flags derived from the signals above (duplicate flags are
     /// set later by `find_duplicates` + hash comparison).
@@ -109,20 +98,12 @@ impl Core {
         images
             .iter()
             .zip(metas)
-            .map(|(img, meta)| {
+            .map(|(img, _meta)| {
                 let (w, h) = (img.width as usize, img.height as usize);
                 let hash = hashing::dhash(w, h, &img.pixels)?;
                 let blur = blur_score(w, h, &img.pixels)?;
                 let luma = mean_luminance(w, h, &img.pixels)?;
-                let category = detect_category(&crate::heuristics::HeuristicInput {
-                    width: w,
-                    height: h,
-                    exif: if meta.has_camera_exif {
-                        &CAMERA_EXIF
-                    } else {
-                        &NO_EXIF
-                    },
-                })?;
+                let category = Category::Other;
                 let flags = FfiFlags {
                     blurry: blur < BLUR_VARIANCE_THRESHOLD,
                     too_dark: luma < DARKNESS_LUMA_MEAN_THRESHOLD,
@@ -216,30 +197,27 @@ mod tests {
         }
     }
 
-    fn meta(w: u32, h: u32, exif: bool) -> FfiPhotoMeta {
+    fn meta(w: u32, h: u32) -> FfiPhotoMeta {
         FfiPhotoMeta {
             width: w,
             height: h,
-            has_camera_exif: exif,
         }
     }
 
     #[test]
     fn analyze_batch_hashes_scores_and_classifies() {
         let core = Core::new();
-        // A sharp 16:9 screenshot-like image and a flat camera photo.
-        // Vertical bands: structure that survives the 64x64 blur
-        // normalization (a 2px checkerboard would alias to flat gray).
-        let screenshot = gray(1080, 1920, |_r, c| if (c / 16) % 2 == 0 { 255 } else { 0 });
+        // A sharp 16:9 striped image and a flat photo. Vertical bands:
+        // structure that survives the 64x64 blur normalization (a 2px
+        // checkerboard would alias to flat gray).
+        let striped = gray(1080, 1920, |_r, c| if (c / 16) % 2 == 0 { 255 } else { 0 });
         let camera = gray(64, 64, |_, _| 100);
         let out = core
-            .analyze_batch(
-                vec![screenshot, camera],
-                vec![meta(1080, 1920, false), meta(64, 64, true)],
-            )
+            .analyze_batch(vec![striped, camera], vec![meta(1080, 1920), meta(64, 64)])
             .unwrap();
         assert_eq!(out.len(), 2);
-        assert_eq!(out[0].category, Category::Screenshot);
+        // No heuristic classifier remains: every photo is Other until ML.
+        assert_eq!(out[0].category, Category::Other);
         assert_eq!(out[1].category, Category::Other);
         assert!(out[0].blur_score > BLUR_VARIANCE_THRESHOLD);
         assert!(!out[0].flags.blurry);
@@ -256,10 +234,7 @@ mod tests {
         let dark = gray(64, 64, |_, _| 10);
         let bright = gray(64, 64, |_, _| 250);
         let out = core
-            .analyze_batch(
-                vec![dark, bright],
-                vec![meta(64, 64, true), meta(64, 64, true)],
-            )
+            .analyze_batch(vec![dark, bright], vec![meta(64, 64), meta(64, 64)])
             .unwrap();
         assert!(out[0].flags.too_dark && !out[0].flags.too_bright);
         assert!(out[1].flags.too_bright && !out[1].flags.too_dark);
@@ -285,7 +260,7 @@ mod tests {
     fn score_photo_matches_core_scoring() {
         let core = Core::new();
         let s = core.score_photo(
-            Category::Screenshot,
+            Category::Meme,
             0.5,
             FfiFlags {
                 blurry: true,
@@ -293,7 +268,7 @@ mod tests {
             },
         );
         let expected = core_score(&ScoreInput {
-            category: Category::Screenshot,
+            category: Category::Meme,
             confidence: 0.5,
             flags: CoreFlags {
                 blurry: true,

@@ -41,26 +41,6 @@ pub const BLUR_NORMALIZED_GRID: usize = 64;
 /// any thumbnail resolution.
 pub const BLUR_VARIANCE_THRESHOLD: f32 = 0.01;
 
-/// Minimum short/long edge ratio of a phone screen (9:22 ≈ 0.41, so a
-/// little slack below 9:16 = 0.5625 keeps tall foldables covered).
-///
-/// WHY: screenshots are full-screen captures, so short/long matches the
-/// device screen. Anything slimmer than this band is not a phone screen.
-pub const SCREENSHOT_ASPECT_RATIO_MIN: f32 = 0.45;
-
-/// Maximum short/long edge ratio of a phone screen.
-///
-/// WHY: 16:10 tablets = 0.625 must pass; 3:4 camera crops = 0.75 and
-/// squares = 1.0 must fail. 0.65 splits that gap.
-pub const SCREENSHOT_ASPECT_RATIO_MAX: f32 = 0.65;
-
-/// Shortest edge (pixels) a screenshot candidate must have.
-///
-/// WHY: real phone screens are ≥ ~720px on the short edge. Thumbnails or
-/// icons with screen-like aspects are excluded, so tiny UI images don't
-/// get misfiled as screenshots.
-pub const SCREENSHOT_MIN_EDGE_PIXELS: usize = 480;
-
 /// Maximum Hamming distance (of 64 dHash bits) at which two photos count
 /// as near-duplicates.
 ///
@@ -72,11 +52,10 @@ pub const NEAR_DUPLICATE_HAMMING_THRESHOLD: u32 = 10;
 /// Base junk-likeness weight per category. See
 /// `scoring::category_base_weight` for the ranking rationale.
 ///
-/// WHY (table ordering): screenshots/memes/documents are the junk users
+/// WHY (table ordering): memes/documents are the junk users
 /// clear first; people/pets are inviolable-ish and sort last; food,
 /// scenery, other are mid. Gaps between adjacent weights exceed every
 /// flag weight so category dominates a single flag.
-pub const CATEGORY_BASE_WEIGHT_SCREENSHOT: f32 = 100.0;
 pub const CATEGORY_BASE_WEIGHT_MEME: f32 = 90.0;
 pub const CATEGORY_BASE_WEIGHT_DOCUMENT: f32 = 85.0;
 pub const CATEGORY_BASE_WEIGHT_OTHER: f32 = 50.0;

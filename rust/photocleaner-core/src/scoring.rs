@@ -8,8 +8,8 @@
 use crate::config::{
     CATEGORY_BASE_WEIGHT_DOCUMENT, CATEGORY_BASE_WEIGHT_FOOD, CATEGORY_BASE_WEIGHT_MEME,
     CATEGORY_BASE_WEIGHT_OTHER, CATEGORY_BASE_WEIGHT_PEOPLE, CATEGORY_BASE_WEIGHT_PET,
-    CATEGORY_BASE_WEIGHT_SCENERY, CATEGORY_BASE_WEIGHT_SCREENSHOT, CONFIDENCE_CONTRIBUTION_MAX,
-    FLAG_WEIGHT_BLURRY, FLAG_WEIGHT_DUPLICATE, FLAG_WEIGHT_NEAR_DUPLICATE, FLAG_WEIGHT_TOO_BRIGHT,
+    CATEGORY_BASE_WEIGHT_SCENERY, CONFIDENCE_CONTRIBUTION_MAX, FLAG_WEIGHT_BLURRY,
+    FLAG_WEIGHT_DUPLICATE, FLAG_WEIGHT_NEAR_DUPLICATE, FLAG_WEIGHT_TOO_BRIGHT,
     FLAG_WEIGHT_TOO_DARK, MAX_SCORE, MIN_SCORE,
 };
 use crate::heuristics::Category;
@@ -40,13 +40,12 @@ pub fn score(input: &ScoreInput) -> f32 {
 
 /// Base junk-likeness weight per category.
 ///
-/// WHY: screenshots/memes/documents are the classic gallery junk users
-/// want to clear first; people/pets are precious and sort last. Food and
-/// scenery sit in between. These dominate flag weights so a high-value
-/// category with a weak flag never outranks a junk category with none.
+/// WHY: memes/documents are the classic gallery junk users want to clear
+/// first; people/pets are precious and sort last. Food and scenery sit in
+/// between. These dominate flag weights so a high-value category with a
+/// weak flag never outranks a junk category with none.
 pub(crate) fn category_base_weight(category: Category) -> f32 {
     match category {
-        Category::Screenshot => CATEGORY_BASE_WEIGHT_SCREENSHOT,
         Category::Meme => CATEGORY_BASE_WEIGHT_MEME,
         Category::Document => CATEGORY_BASE_WEIGHT_DOCUMENT,
         Category::Other => CATEGORY_BASE_WEIGHT_OTHER,
@@ -88,18 +87,18 @@ mod tests {
 
     #[test]
     fn flags_dominate_confidence() {
-        // A screenshot with zero confidence but a blurry flag must outrank
+        // A meme with zero confidence but a blurry flag must outrank
         // a scenery photo at perfect confidence with no flags — flags are
         // the cheap, reliable junk signal; confidence is not.
-        let junky = input(Category::Screenshot, 0.0, flagged(&["blurry"]));
+        let junky = input(Category::Meme, 0.0, flagged(&["blurry"]));
         let pretty = input(Category::Scenery, 1.0, Flags::default());
         assert!(score(&junky) > score(&pretty));
     }
 
     #[test]
     fn confidence_moves_score_only_within_a_narrow_band() {
-        let low = input(Category::Screenshot, 0.0, Flags::default());
-        let high = input(Category::Screenshot, 1.0, Flags::default());
+        let low = input(Category::Meme, 0.0, Flags::default());
+        let high = input(Category::Meme, 1.0, Flags::default());
         let delta = score(&high) - score(&low);
         assert!(
             delta <= CONFIDENCE_CONTRIBUTION_MAX + 1e-4,
@@ -127,13 +126,11 @@ mod tests {
     }
 
     #[test]
-    fn screenshot_and_document_outrank_scenery_with_equal_flags() {
+    fn document_outranks_scenery_with_equal_flags() {
         let f = flagged(&["blurry"]);
         let doc = score(&input(Category::Document, 0.5, f));
-        let shot = score(&input(Category::Screenshot, 0.5, f));
         let scene = score(&input(Category::Scenery, 0.5, f));
         assert!(doc > scene);
-        assert!(shot > scene);
     }
 
     #[test]
@@ -141,9 +138,9 @@ mod tests {
         let f = flagged(&["blurry"]);
         let pet = score(&input(Category::Pet, 0.5, f));
         let person = score(&input(Category::People, 0.5, f));
-        let shot = score(&input(Category::Screenshot, 0.5, f));
-        assert!(pet < shot);
-        assert!(person < shot);
+        let meme = score(&input(Category::Meme, 0.5, f));
+        assert!(pet < meme);
+        assert!(person < meme);
     }
 
     #[test]
@@ -169,7 +166,7 @@ mod tests {
     #[test]
     fn score_is_bounded_and_deterministic() {
         let worst = input(
-            Category::Screenshot,
+            Category::Meme,
             1.0,
             flagged(&[
                 "duplicate",
@@ -215,7 +212,7 @@ mod tests {
     #[test]
     fn category_base_weights_rank_junk_first() {
         let w = |c| category_base_weight(c);
-        assert!(w(Category::Screenshot) > w(Category::Scenery));
+        assert!(w(Category::Meme) > w(Category::Scenery));
         assert!(w(Category::Meme) > w(Category::Food));
         assert!(w(Category::Document) > w(Category::Food));
         assert!(w(Category::People) < w(Category::Scenery));

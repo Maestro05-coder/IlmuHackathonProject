@@ -1874,7 +1874,7 @@ data class FfiPhotoAnalysis (
     var `lumaMean`: kotlin.Float
     , 
     /**
-     * Heuristic category (screenshot or other).
+     * Heuristic category — Other until ML (CLIP) lands.
      */
     var `category`: Category
     , 
@@ -1927,14 +1927,12 @@ public object FfiConverterTypeFfiPhotoAnalysis: FfiConverterRustBuffer<FfiPhotoA
 
 
 /**
- * The metadata signals per photo (flattened EXIF trait).
+ * The metadata signals per photo.
  */
 data class FfiPhotoMeta (
     var `width`: kotlin.UInt
     , 
     var `height`: kotlin.UInt
-    , 
-    var `hasCameraExif`: kotlin.Boolean
     
 ){
     
@@ -1953,20 +1951,17 @@ public object FfiConverterTypeFfiPhotoMeta: FfiConverterRustBuffer<FfiPhotoMeta>
         return FfiPhotoMeta(
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
-            FfiConverterBoolean.read(buf),
         )
     }
 
     override fun allocationSize(value: FfiPhotoMeta) = (
             FfiConverterUInt.allocationSize(value.`width`) +
-            FfiConverterUInt.allocationSize(value.`height`) +
-            FfiConverterBoolean.allocationSize(value.`hasCameraExif`)
+            FfiConverterUInt.allocationSize(value.`height`)
     )
 
     override fun write(value: FfiPhotoMeta, buf: ByteBuffer) {
             FfiConverterUInt.write(value.`width`, buf)
             FfiConverterUInt.write(value.`height`, buf)
-            FfiConverterBoolean.write(value.`hasCameraExif`, buf)
     }
 }
 
@@ -1981,7 +1976,6 @@ enum class Category {
     
     PEOPLE,
     FOOD,
-    SCREENSHOT,
     MEME,
     DOCUMENT,
     PET,
