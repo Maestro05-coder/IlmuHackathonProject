@@ -173,6 +173,9 @@ class ReviewViewModel(
                         )
                     }
                     runAnalysis(photos)
+                    // The user enters the deck immediately; classification
+                    // finishes in the background (see runAnalysis).
+                    _oneShots.tryEmit(ReviewOneShot.NavigateToReview)
                 }
                 .onFailure { throwable ->
                     _uiState.update {
@@ -224,8 +227,9 @@ class ReviewViewModel(
     }
 
     /**
-     * Runs the Rust analyze pipeline over [photos] before the user reaches
-     * the deck: the deck is fully classified AND junk-ordered when it appears.
+     * Runs the Rust analyze pipeline over [photos] in the background: the
+     * user enters the deck immediately (navigation happens on album pick)
+     * and the deck is re-ordered junk-first when classification lands.
      * Errors never crash the session — the deck loads unclassified instead.
      * A session change (album pick, restart) cancels and invalidates this
      * work via [sessionGeneration]; nothing stale is ever written.
@@ -260,8 +264,8 @@ class ReviewViewModel(
                     }
                 }
             } catch (cancellation: CancellationException) {
-                // A newer session replaced this one — its own flow emits
-                // NavigateToReview; nothing stale may be written or shown.
+                // A newer session replaced this one — nothing stale is
+                // written or shown.
                 throw cancellation
             } catch (throwable: Throwable) {
                 if (generation == sessionGeneration) {
@@ -272,12 +276,6 @@ class ReviewViewModel(
                             error = throwable.message ?: "Could not classify photos",
                         )
                     }
-                }
-            } finally {
-                // The user always reaches the deck, classified or not — but
-                // only for the session that is still current.
-                if (generation == sessionGeneration) {
-                    _oneShots.tryEmit(ReviewOneShot.NavigateToReview)
                 }
             }
         }

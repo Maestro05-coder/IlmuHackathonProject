@@ -139,6 +139,24 @@ class ReviewViewModelAnalysisTest {
     }
 
     @Test
+    fun `NavigateToReview is emitted before analysis completes`() {
+        val gate = CompletableDeferred<Unit>()
+        analyzer = FakeAnalyzer(gate = gate)
+        viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
+        collectJob = CoroutineScope(testDispatcher).launch {
+            viewModel.oneShots.collect { emittedOneShots += it }
+        }
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(ReviewEvent.SelectAlbum(Album(10L, "Camera", 2, "content://media/1")))
+
+        // Analysis is still suspended, but the user must already be navigating.
+        assertTrue(viewModel.uiState.value.isAnalyzing)
+        assertTrue(emittedOneShots.any { it is ReviewOneShot.NavigateToReview })
+        gate.complete(Unit)
+    }
+
+    @Test
     fun `analyzer error sets error but the deck stays navigable with empty signals`() {
         analyzer = FakeAnalyzer(throwError = true)
         viewModel = ReviewViewModel(repository, analyzer, StubEngine, defaultDispatcher = testDispatcher)
