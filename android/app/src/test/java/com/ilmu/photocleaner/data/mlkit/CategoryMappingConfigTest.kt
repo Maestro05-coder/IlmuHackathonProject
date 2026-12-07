@@ -64,4 +64,69 @@ class CategoryMappingConfigTest {
     fun `empty label list is unlabeled`() {
         assertNull(CategoryMappingConfig.map(emptyList()))
     }
+
+    // ------------------------------------------------------------------
+    // Rank rule: a mapped label only wins when it ranks in the top 3
+    // labels overall. A low-rank mapped label must not steal the photo
+    // from unmapped labels that describe it better (the observed
+    // selfie-files-into-Pets failure: Dog ranked 9th of 12).
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `mapped label ranked below the top 3 is unlabeled`() {
+        // "Dog" is the 4th-ranked label — not this photo's subject.
+        val result = CategoryMappingConfig.map(
+            listOf("Toy" to 0.78f, "Desk" to 0.64f, "Helmet" to 0.64f, "Dog" to 0.51f),
+        )
+        assertNull(result)
+    }
+
+    @Test
+    fun `mapped label ranked third still wins`() {
+        // Rank 3 is inside the window — the boundary case.
+        val result = CategoryMappingConfig.map(
+            listOf("Toy" to 0.78f, "Desk" to 0.64f, "Dog" to 0.64f),
+        )
+        assertEquals(Category.PET, result?.category)
+    }
+
+    @Test
+    fun `real selfie log line classifies as PEOPLE not PET`() {
+        // Verbatim from on-device diagnostics (Dec 2026): every label
+        // except the rank-9 "Dog" says this is a photo of a person.
+        val result = CategoryMappingConfig.map(
+            listOf(
+                "Hair" to 0.98086756f,
+                "Selfie" to 0.8398843f,
+                "Smile" to 0.82202756f,
+                "Glasses" to 0.8077976f,
+                "Room" to 0.7855644f,
+                "Mouth" to 0.76909375f,
+                "Fun" to 0.7330925f,
+                "Eyelash" to 0.7313613f,
+                "Dog" to 0.69886726f,
+            ),
+        )
+        assertEquals(Category.PEOPLE, result?.category)
+    }
+
+    // ------------------------------------------------------------------
+    // Vocabulary: entries for label strings ML Kit actually returns at
+    // 256px that the original table missed.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `Selfie maps to PEOPLE`() {
+        assertEquals(Category.PEOPLE, CategoryMappingConfig.map(listOf("Selfie" to 0.84f))?.category)
+    }
+
+    @Test
+    fun `Hair maps to PEOPLE`() {
+        assertEquals(Category.PEOPLE, CategoryMappingConfig.map(listOf("Hair" to 0.98f))?.category)
+    }
+
+    @Test
+    fun `Fast food maps to FOOD`() {
+        assertEquals(Category.FOOD, CategoryMappingConfig.map(listOf("Fast food" to 0.71f))?.category)
+    }
 }
