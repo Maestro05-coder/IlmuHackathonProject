@@ -23,16 +23,19 @@ import kotlin.coroutines.resumeWithException
  * throws into the scan.
  */
 class MlKitCategoryClassifier(
-    // WHY 4: the scan perf target is a mid-range ~4-core phone, so 4
-    // concurrent labeler tasks use the cores without oversubscribing
-    // them; 4 × 256px ARGB bitmaps ≈ 1 MB — the memory cost is bounded.
-    private val maxConcurrentLabels: Int = 4,
+    // WHY 1 (sequential): concurrent process() calls on one shared
+    // ImageLabeler are NOT a supported ML Kit pattern — on-device testing
+    // (Dec 2026) showed them failing silently (photos never label, smart
+    // albums stay empty) and eventually dropping a Task outright, which
+    // hung the gallery scan at 99% until the label timeout was added.
+    // The pool itself stays (mapBounded is correct, tested code) so a
+    // verified-safe limit can raise this later.
+    private val maxConcurrentLabels: Int = 1,
 ) : CategoryClassifier {
 
     // WHY one client for the app's lifetime: labelers are reusable and
-    // costly to create. The single client now sees concurrent process
-    // calls — ML Kit clients are thread-safe, and the concurrency is
-    // bounded by [maxConcurrentLabels].
+    // costly to create. The single client now sees strictly sequential
+    // process calls (see [maxConcurrentLabels]).
     private val labeler: ImageLabeler by lazy {
         ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
     }

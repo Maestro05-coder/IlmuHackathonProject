@@ -6,6 +6,7 @@ import com.ilmu.photocleaner.domain.Flags
 import com.ilmu.photocleaner.domain.PhotoSignals
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -46,7 +47,14 @@ class LabeledChunkFlowTest {
                 return mapOf(1L to LabeledCategory(Category.FOOD, 0.9f))
             }
         }
-        val flow = LabeledChunkFlow(classifier, classifyDispatcher = StandardTestDispatcher(testScheduler))
+        val flow = LabeledChunkFlow(
+            classifier,
+            classifyDispatcher = StandardTestDispatcher(testScheduler),
+            // WHY 0 (disabled): this test suspends the labeler on the gate
+            // on purpose; the default 120 s bound would fire under virtual
+            // time and degrade the chunk before the gate completes.
+            labelTimeoutMillis = 0,
+        )
         val partials = mutableListOf<Map<Long, PhotoSignals>>()
         val progress = mutableListOf<Pair<Int, Int>>()
         var returned: Map<Long, PhotoSignals>? = null
@@ -130,6 +138,40 @@ class LabeledChunkFlowTest {
 
         // No labels → no second emission: the Rust partial already
         // delivered everything, and the scan is no deader than before.
+        assertEquals(1, partials.size)
+        assertEquals(rustResults(), partials.single())
+        assertEquals(listOf(2 to 5), progress)
+        assertEquals(rustResults(), returned)
+    }
+
+    @Test
+    fun `a labeler that never resolves degrades the chunk to unlabeled instead of hanging`() = runTest {
+        // The 99%-hang failure mode: a dropped labeler Task that neither
+        // succeeds nor fails — classify suspends forever.
+        val classifier = object : CategoryClassifier {
+            override suspend fun classify(images: Map<Long, RgbThumbnail>): Map<Long, LabeledCategory> {
+                awaitCancellation()
+            }
+        }
+        val flow = LabeledChunkFlow(
+            classifier,
+            classifyDispatcher = StandardTestDispatcher(testScheduler),
+            labelTimeoutMillis = 1_000,
+        )
+        val partials = mutableListOf<Map<Long, PhotoSignals>>()
+        val progress = mutableListOf<Pair<Int, Int>>()
+
+        val returned = flow.deliver(
+            images = images,
+            rustResults = rustResults(),
+            analyzed = 2,
+            total = 5,
+            onProgress = { analyzed, total -> progress += analyzed to total },
+            onPartialResults = { partials += it },
+        )
+
+        // The label timeout fired: one unlabeled partial, one tick, the
+        // Rust results returned — the scan moved on instead of freezing.
         assertEquals(1, partials.size)
         assertEquals(rustResults(), partials.single())
         assertEquals(listOf(2 to 5), progress)
