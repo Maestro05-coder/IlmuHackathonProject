@@ -152,6 +152,33 @@ class ReviewViewModelSmartAlbumsTest {
         override fun similarity(a: List<Float>, b: List<Float>) = 0f
     }
 
+    /**
+     * Engine that records every [RustEngine.scorePhoto] translation
+     * (category, confidence, flags) and returns 0f — pins what the
+     * ViewModel handed over, independent of any deck ordering.
+     */
+    private class RecordingEngine : RustEngine {
+        val scoreCalls = mutableListOf<Triple<uniffi.photocleaner.Category, Float, uniffi.photocleaner.FfiFlags>>()
+
+        override fun analyzeBatch(images: List<uniffi.photocleaner.FfiGrayImage>, metas: List<uniffi.photocleaner.FfiPhotoMeta>) =
+            throw UnsupportedOperationException()
+        override fun findDuplicates(hashes: List<ULong>) = emptyList<uniffi.photocleaner.FfiDuplicateGroup>()
+
+        override fun scorePhoto(category: uniffi.photocleaner.Category, confidence: Float, flags: uniffi.photocleaner.FfiFlags): Float {
+            scoreCalls += Triple(category, confidence, flags)
+            return 0f
+        }
+
+        override suspend fun rerankDeck(
+            photoIds: List<ULong>,
+            embeddings: List<List<Float>>,
+            kept: List<List<Float>>,
+            deleted: List<List<Float>>,
+        ) = photoIds
+
+        override fun similarity(a: List<Float>, b: List<Float>) = 0f
+    }
+
     /** Repository with a gallery/album split: [albumPhotoIds] is album 10's subset. */
     private class ScannableRepository(
         private val gallery: List<Photo>,
@@ -594,93 +621,47 @@ class ReviewViewModelSmartAlbumsTest {
     }
 
     @Test
-    fun `should preserve deck order with different confidence values`() {
-        // Create two sessions with different confidence values
+    fun `deck scoring keeps labeled confidence and substitutes the unlabeled fallback`() {
+        // Two sessions over the same photos: one labeled (0.8f ML
+        // confidence on every photo), one unlabeled (0f). RecordingEngine
+        // pins the exact confidence scoreFor hands the engine — 0.8f
+        // passes through, 0f becomes the 0.5f fallback — independent of
+        // deck order (the engine returns 0f, so order is insertion order).
         val photos = listOf(
             Photo(1L, "content://media/1", 1_000L, 1_000L, "one.jpg", 100L),
             Photo(2L, "content://media/2", 2_000L, 2_000L, "two.jpg", 200L),
             Photo(3L, "content://media/3", 3_000L, 3_000L, "three.jpg", 300L),
         )
 
-        // Analyzer with 0.8f confidence for all photos
-        val analyzerWithConfidence = object : PhotoAnalyzer {
-            override suspend fun analyze(
-                photos: List<Photo>,
-                onProgress: suspend (analyzed: Int, total: Int) -> Unit,
-                onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
-            ): Map<Long, PhotoSignals> = photos.associate { photo ->
-                photo.id to PhotoSignals(
-                    photoId = photo.id,
-                    hash = 0L,
-                    category = com.ilmu.photocleaner.domain.Category.OTHER,
-                    flags = com.ilmu.photocleaner.domain.Flags(),
-                    blurScore = 0f,
-                    lumaMean = 0f,
-                    embedding = FloatArray(64),
-                    confidence = 0.8f, // All photos have 0.8f confidence
-                )
-            }
-
-            override suspend fun flagDuplicates(signals: Map<Long, PhotoSignals>): Map<Long, PhotoSignals> = signals
-
-            override fun hashEmbedding(hash: Long): FloatArray = FloatArray(64)
-        }
-
-        // Analyzer with 0f confidence for all photos
-        val analyzerWithoutConfidence = object : PhotoAnalyzer {
-            override suspend fun analyze(
-                photos: List<Photo>,
-                onProgress: suspend (analyzed: Int, total: Int) -> Unit,
-                onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
-            ): Map<Long, PhotoSignals> = photos.associate { photo ->
-                photo.id to PhotoSignals(
-                    photoId = photo.id,
-                    hash = 0L,
-                    category = com.ilmu.photocleaner.domain.Category.OTHER,
-                    flags = com.ilmu.photocleaner.domain.Flags(),
-                    blurScore = 0f,
-                    lumaMean = 0f,
-                    embedding = FloatArray(64),
-                    confidence = 0f, // All photos have 0f confidence
-                )
-            }
-
-            override suspend fun flagDuplicates(signals: Map<Long, PhotoSignals>): Map<Long, PhotoSignals> = signals
-
-            override fun hashEmbedding(hash: Long): FloatArray = FloatArray(64)
-        }
-
-        // First session with 0.8f confidence
-        val viewModel1 = ReviewViewModel(
+        val labeledEngine = RecordingEngine()
+        val labeledViewModel = ReviewViewModel(
             ScannableRepository(photos, photos.map { it.id }),
-            analyzerWithConfidence,
-            StubEngine,
+            CategoryFakeAnalyzer(labelsByPhotoId = photos.associate { it.id to (Category.OTHER to 0.8f) }),
+            labeledEngine,
             FakeClassificationCache(),
-            defaultDispatcher = UnconfinedTestDispatcher(),
+            defaultDispatcher = testDispatcher,
         )
+        labeledViewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        labeledViewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", photos.size, "content://media/1"))))
 
-        viewModel1.onEvent(ReviewEvent.PermissionsChanged(true))
-        viewModel1.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", photos.size, "content://media/1"))))
-        assertEquals(3, viewModel1.uiState.value.photos.size)
-        val orderWithConfidence = viewModel1.uiState.value.photos.map { it.id }
-
-        // Second session with 0f confidence
-        val viewModel2 = ReviewViewModel(
+        val unlabeledEngine = RecordingEngine()
+        val unlabeledViewModel = ReviewViewModel(
             ScannableRepository(photos, photos.map { it.id }),
-            analyzerWithoutConfidence,
-            StubEngine,
+            CategoryFakeAnalyzer(labelsByPhotoId = photos.associate { it.id to (Category.OTHER to 0f) }),
+            unlabeledEngine,
             FakeClassificationCache(),
-            defaultDispatcher = UnconfinedTestDispatcher(),
+            defaultDispatcher = testDispatcher,
         )
+        unlabeledViewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        unlabeledViewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", photos.size, "content://media/1"))))
 
-        viewModel2.onEvent(ReviewEvent.PermissionsChanged(true))
-        viewModel2.onEvent(ReviewEvent.SelectScope(ReviewScope.Album(Album(10L, "Camera", photos.size, "content://media/1"))))
-        assertEquals(3, viewModel2.uiState.value.photos.size)
-        val orderWithoutConfidence = viewModel2.uiState.value.photos.map { it.id }
-
-        // The order should be the same since 0f confidence falls back to the
-        // unlabeled 0.5f fallback (Phase 0 behavior).
-        assertEquals(orderWithConfidence, orderWithoutConfidence)
+        // Each deck ordered all three photos through the engine.
+        assertEquals(3, labeledEngine.scoreCalls.size)
+        assertEquals(3, unlabeledEngine.scoreCalls.size)
+        // The translation itself: labeled confidence passes through
+        // verbatim; confidence 0f (no ML category) scores as 0.5f.
+        assertEquals(listOf(0.8f, 0.8f, 0.8f), labeledEngine.scoreCalls.map { it.second })
+        assertEquals(listOf(0.5f, 0.5f, 0.5f), unlabeledEngine.scoreCalls.map { it.second })
     }
 
     @Test

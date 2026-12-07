@@ -1,12 +1,11 @@
 package com.ilmu.photocleaner.data.rust
 
 import com.ilmu.photocleaner.data.mlkit.CategoryClassifier
-import com.ilmu.photocleaner.data.mlkit.mergeLabels
+import com.ilmu.photocleaner.data.mlkit.LabeledChunkFlow
 import com.ilmu.photocleaner.domain.Category
 import com.ilmu.photocleaner.domain.Flags
 import com.ilmu.photocleaner.domain.Photo
 import com.ilmu.photocleaner.domain.PhotoSignals
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.photocleaner.Core
@@ -25,7 +24,10 @@ interface PhotoAnalyzer {
     /**
      * Analyzes [photos], emitting progress after every chunk.
      * [onPartialResults] delivers each chunk's results as they complete,
-     * so a cancelled run keeps everything analyzed so far.
+     * so a cancelled run keeps everything analyzed so far. When the
+     * analyzer categorizes, a chunk is delivered twice: unlabeled right
+     * after the Rust pass, then again (same ids) once ML labels merge in
+     * — consumers must treat partials as idempotent upserts.
      */
     suspend fun analyze(
         photos: List<Photo>,
@@ -53,8 +55,10 @@ interface PhotoAnalyzer {
  * Rust-backed analyzer: decode thumbnail on IO → grayscale → `analyzeBatch`
  * on Default, in chunks of [CHUNK_SIZE] so large galleries never load in one
  * go. Duplicate flagging goes through `findDuplicates`. When a
- * [CategoryClassifier] is attached, each chunk's Rust results are enriched
- * with ML labels (category + confidence) before delivery.
+ * [CategoryClassifier] is attached, each chunk's Rust partial is delivered
+ * IMMEDIATELY (unlabeled) and the merged, labeled results follow once the
+ * labeler resolves — see [LabeledChunkFlow] — so first-run progress never
+ * blocks on the Play Services model download.
  */
 class RustPhotoAnalyzer(
     private val repository: com.ilmu.photocleaner.data.PhotoRepository,
@@ -64,6 +68,9 @@ class RustPhotoAnalyzer(
 
     /** True when an ML [CategoryClassifier] rides along the Rust pass. */
     override val categorizes: Boolean get() = classifier != null
+
+    /** Rust-partial → labels → labeled-partial delivery per chunk. */
+    private val labeledChunkFlow = LabeledChunkFlow(classifier)
 
     override suspend fun analyze(
         photos: List<Photo>,
@@ -116,32 +123,20 @@ class RustPhotoAnalyzer(
                     )
                 }
             }
-            // ML labels ride along after the Rust pass: category +
-            // confidence merge into the chunk's signals (flags, hash,
-            // embedding untouched — see mergeLabels). The classify call
-            // runs the whole chunk on Default; a labeler failure degrades
-            // the chunk to unlabeled, never cancels the scan.
-            val labeledChunk = classifier?.let { cls ->
-                val labels = withContext(Dispatchers.Default) {
-                    try {
-                        cls.classify(chunk)
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (_: Throwable) {
-                        // WHY swallowed: Play Services unavailable or a
-                        // labeler error — unlabeled photos beat a dead scan.
-                        emptyMap()
-                    }
-                }
-                mergeLabels(chunkResults, labels)
-            } ?: chunkResults
-            results.putAll(labeledChunk)
-            // Incremental delivery: a cancelled run keeps every finished chunk.
-            onPartialResults(labeledChunk)
-            // Progress counts every photo, decoded or not, so it reaches
-            // (photos.size, photos.size) exactly.
+            // Chunk delivery: the Rust partial (unlabeled) and this chunk's
+            // progress tick fire immediately; the labeled partial follows
+            // once the labeler resolves — the scan NEVER blocks on the
+            // Play Services model download (see LabeledChunkFlow).
             analyzed += chunk.size
-            onProgress(analyzed, photos.size)
+            val labeledChunk = labeledChunkFlow.deliver(
+                photos = chunk,
+                rustResults = chunkResults,
+                analyzed = analyzed,
+                total = photos.size,
+                onProgress = onProgress,
+                onPartialResults = onPartialResults,
+            )
+            results.putAll(labeledChunk)
         }
         return results
     }
