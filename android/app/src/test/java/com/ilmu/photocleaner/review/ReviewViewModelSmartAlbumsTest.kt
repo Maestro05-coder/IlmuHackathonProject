@@ -290,6 +290,37 @@ class ReviewViewModelSmartAlbumsTest {
     }
 
     @Test
+    fun `flag deck appends newly flagged photos as the scan continues`() {
+        val gate = CompletableDeferred<Unit>()
+        viewModel = createViewModel(
+            FlagsFakeAnalyzer(
+                flagsByPhotoId = mapOf(
+                    1L to Flags(blurry = true),
+                    3L to Flags(blurry = true),
+                ),
+                gate = gate,
+            )
+        )
+
+        viewModel.onEvent(ReviewEvent.PermissionsChanged(true))
+        viewModel.onEvent(ReviewEvent.SelectScope(ReviewScope.Flag(SmartAlbumFlag.BLURRY)))
+
+        // Same setup as the keeps-the-scan-running test: photo 1 was
+        // delivered incrementally, so the deck is [1] mid-scan.
+        assertEquals(listOf(1L), viewModel.uiState.value.photos.map { it.id })
+
+        // The scan finishes: it classifies 2 and 3, and photo 3 is blurry.
+        gate.complete(Unit)
+
+        val uiState = viewModel.uiState.value
+        // Append-only: photo 1 keeps its position, photo 3 joins the end —
+        // no mid-deck reorder, currentIndex untouched.
+        assertEquals(listOf(1L, 3L), uiState.photos.map { it.id })
+        assertEquals(0, uiState.currentIndex)
+        assertFalse(uiState.isScanning)
+    }
+
+    @Test
     fun `flag scope with zero matches yields an empty navigable deck`() {
         viewModel = createViewModel(FlagsFakeAnalyzer(flagsByPhotoId = emptyMap()))
 

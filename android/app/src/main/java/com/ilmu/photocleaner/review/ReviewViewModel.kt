@@ -175,6 +175,36 @@ class ReviewViewModel(
                 }
             )
         }
+        refreshFlagDeck()
+    }
+
+    /**
+     * Appends newly flagged photos to the end of an active flag deck — the
+     * growth path while the gallery scan keeps running behind a flag session.
+     *
+     * WHY append-only instead of a full reorder: the user is mid-deck
+     * (swipes, undo snapshots, in-flight rerank); a full reorder would
+     * shuffle photos under their thumb and break undo snapshots. New photos
+     * join the end in junk-first order among themselves. Known accepted
+     * limitation: an undo after an append restores a snapshot without the
+     * appended photos (they return on the next scan refresh).
+     */
+    private fun refreshFlagDeck() {
+        val state = _uiState.value
+        val scope = state.selectedScope as? ReviewScope.Flag ?: return
+        val gallery = flagScopeGallery ?: return
+        if (!sessionActive || state.isLoading) return
+        val inDeck = state.photos.mapTo(HashSet()) { it.id }
+        val fresh = gallery.filter { photo ->
+            photo.id !in inDeck && signalsCache[photo.id]?.flags?.has(scope.flag) == true
+        }
+        if (fresh.isEmpty()) return
+        val freshSignals = fresh.mapNotNull { photo -> signalsCache[photo.id]?.let { photo.id to it } }.toMap()
+        // Bump before the update: any in-flight rerank holds a snapshot
+        // without the appended photos — the generation check discards it
+        // instead of letting it clobber the grown deck.
+        deckGeneration++
+        _uiState.update { it.copy(photos = it.photos + orderDeck(fresh, freshSignals), signals = it.signals + freshSignals) }
     }
 
     /**
