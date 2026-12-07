@@ -169,10 +169,13 @@ fun ReviewScreen(
         // Inline, it takes part in layout and can never cover them.
         SnackbarHost(hostState = snackbarHostState)
 
-        // Background scan never blocks swiping: a slim banner while the
-        // Rust pipeline classifies the rest of the album.
+        // Background work never blocks swiping: a slim banner while the
+        // Rust pipeline classifies. Album analysis first; otherwise the
+        // whole-gallery scan keeps the user posted on total progress.
         if (state.isAnalyzing) {
-            ScanBanner(progressPercent = state.analysisProgress)
+            ScanBanner(label = "Scanning album… $state.analysisProgress%", progressPercent = state.analysisProgress)
+        } else if (state.isScanning) {
+            ScanBanner(label = "Scanning gallery… $state.scanProgress%", progressPercent = state.scanProgress)
         }
 
         DecisionBar(
@@ -239,7 +242,7 @@ private fun AnalyzingOverlay(progressPercent: Int) {
  * the user is already swiping: never covers the card stack or buttons.
  */
 @Composable
-private fun ScanBanner(progressPercent: Int) {
+private fun ScanBanner(label: String, progressPercent: Int) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -247,7 +250,7 @@ private fun ScanBanner(progressPercent: Int) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = "Scanning album… $progressPercent%",
+            text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

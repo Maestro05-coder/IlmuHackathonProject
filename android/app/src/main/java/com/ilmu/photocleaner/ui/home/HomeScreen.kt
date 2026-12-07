@@ -26,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SuggestionChip
@@ -75,6 +76,12 @@ fun HomeScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        // Whole-gallery scan progress, always visible at the top — never
+        // blocks the album list or requires entering an album.
+        if (state.isScanning) {
+            GalleryScanBar(progressPercent = state.scanProgress)
+        }
 
         when {
             !permission.granted -> PermissionCard(
@@ -157,9 +164,27 @@ private fun PermissionCard(
     }
 }
 
+/** Slim, always-visible progress bar for the whole-gallery background scan. */
 @Composable
-private fun LoadingCard() {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+private fun GalleryScanBar(progressPercent: Int) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "Scanning your gallery… $progressPercent%",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LinearProgressIndicator(
+            progress = { progressPercent / 100f },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun LoadingCard() {    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

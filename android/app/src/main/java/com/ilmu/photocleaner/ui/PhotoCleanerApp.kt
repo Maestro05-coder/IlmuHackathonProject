@@ -1,6 +1,8 @@
 package com.ilmu.photocleaner.ui
 
 import android.app.Activity
+import android.content.Intent
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +25,7 @@ import androidx.navigation.compose.rememberNavController
 import com.ilmu.photocleaner.review.ReviewEvent
 import com.ilmu.photocleaner.review.ReviewOneShot
 import com.ilmu.photocleaner.review.ReviewViewModel
+import com.ilmu.photocleaner.scan.ScanForegroundService
 import com.ilmu.photocleaner.ui.complete.SessionCompleteScreen
 import com.ilmu.photocleaner.ui.home.HomeScreen
 import com.ilmu.photocleaner.ui.permission.rememberPhotoPermissionState
@@ -53,6 +56,26 @@ fun PhotoCleanerApp() {
     // Photo permission drives loading: granted -> query MediaStore.
     LaunchedEffect(permission.granted) {
         viewModel.onEvent(ReviewEvent.PermissionsChanged(permission.granted))
+    }
+
+    // Whole-gallery scan drives the foreground service: while scanning,
+    // keep the process alive outside the app with a live progress
+    // notification; when done, tear it down. Starts only while the app is
+    // visible (an Android 14+ dataSync requirement); stops via stopService,
+    // which is safe from the background.
+    LaunchedEffect(uiState.isScanning, uiState.scanProgress) {
+        if (uiState.isScanning) {
+            val intent = Intent(ScanForegroundService.ACTION_START)
+                .setClass(context, ScanForegroundService::class.java)
+                .putExtra(ScanForegroundService.EXTRA_PROGRESS, uiState.scanProgress)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        } else {
+            context.stopService(Intent().setClass(context, ScanForegroundService::class.java))
+        }
     }
 
     val deletionApprovalLauncher = rememberLauncherForActivityResult(
