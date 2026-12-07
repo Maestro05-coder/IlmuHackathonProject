@@ -22,29 +22,38 @@ import kotlin.coroutines.resumeWithException
  * labeler error — degrades to "photo not labeled": this class never
  * throws into the scan.
  */
-class MlKitCategoryClassifier : CategoryClassifier {
+class MlKitCategoryClassifier(
+    // WHY 4: the scan perf target is a mid-range ~4-core phone, so 4
+    // concurrent labeler tasks use the cores without oversubscribing
+    // them; 4 × 256px ARGB bitmaps ≈ 1 MB — the memory cost is bounded.
+    private val maxConcurrentLabels: Int = 4,
+) : CategoryClassifier {
 
     // WHY one client for the app's lifetime: labelers are reusable and
-    // costly to create; photos are labeled sequentially per chunk, so a
-    // single instance never sees concurrent work.
+    // costly to create. The single client now sees concurrent process
+    // calls — ML Kit clients are thread-safe, and the concurrency is
+    // bounded by [maxConcurrentLabels].
     private val labeler: ImageLabeler by lazy {
         ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
     }
 
     override suspend fun classify(images: Map<Long, RgbThumbnail>): Map<Long, LabeledCategory> {
         if (images.isEmpty()) return emptyMap()
-        val labeled = HashMap<Long, LabeledCategory>(images.size)
-        for ((photoId, thumbnail) in images) {
+        // Labeled in a bounded-parallel pool; each block returns the
+        // entry's label or null, and the map is assembled AFTER the
+        // parallel pass — no shared mutable state across threads.
+        val labels = mapBounded(images.entries.toList(), maxConcurrentLabels) { (photoId, thumbnail) ->
             try {
-                label(thumbnail)?.let { labeled[photoId] = it }
+                label(thumbnail)?.let { photoId to it }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Throwable) {
                 // WHY swallowed: one bad photo (or no Play Services) must
                 // never kill the chunk — the photo simply stays unlabeled.
+                null
             }
         }
-        return labeled
+        return labels.filterNotNull().toMap()
     }
 
     /** Labels one photo, or null when it cannot be labeled. */
@@ -65,7 +74,7 @@ class MlKitCategoryClassifier : CategoryClassifier {
         return CategoryMappingConfig.map(labels.map { it.text to it.confidence })
     }
 
-    /** Suspends until the labeler's task completes; its failure propagates into [classify]'s catch. */
+    /** Suspends until the labeler's task completes; its failure propagates into the per-item catch in [classify]. */
     private suspend fun processAwait(image: InputImage): List<ImageLabel> =
         suspendCancellableCoroutine { continuation ->
             labeler.process(image)
