@@ -1,4 +1,4 @@
-# Photo Cleaner
+# PhotoSweep
 
 Clear years of photo junk in minutes — without a single photo leaving your phone.
 
@@ -38,7 +38,7 @@ The result: nobody cleans their gallery, and it keeps growing.
 
 ## The solution
 
-Photo Cleaner flips the interaction. Instead of browsing and selecting, you
+PhotoSweep flips the interaction. Instead of browsing and selecting, you
 **review like a deck of cards**:
 
 1. **Load** — pick an album or the whole gallery; a background scan hashes
@@ -70,19 +70,20 @@ No server, no magic — a small pipeline of on-device signals and models:
 - **Judging quality.** Blur and darkness are measured directly from image
   statistics, so the shaky shot and the pitch-dark restaurant photo get
   flagged before you ever waste a swipe on them.
-- **Knowing what's in a photo.** Each photo is embedded as a vector and
-  compared against text embeddings for categories like *food*, *pet*,
-  *document*, *scenery*. Photos that "mean" the same thing end up close
-  together — so "all my food pics" or "all my receipts" becomes one jump
-  instead of a scroll marathon.
+- **Knowing what's in a photo.** An on-device ML model (Google ML Kit)
+  labels each photo — person, food, document, pet, plant — and maps the
+  label to a category, so "all my food pics" or "all my receipts"
+  becomes one jump instead of a scroll marathon. Cheap signals run
+  first, and the model is only invoked where semantics are actually
+  needed.
 - **Learning your taste.** Every swipe is a label. Photos similar to ones
   you deleted move toward the front of the deck; ones like photos you kept
   sink. The more you swipe, the more the deck leads with junk you'd
   actually delete.
 
 All of it runs on the phone: hashing and scoring in a small Rust core,
-category recognition with on-device ML models, faces and text via ML Kit.
-Photos never leave the device, and nothing is uploaded to train anything.
+category recognition with on-device ML models. Photos never leave the
+device, and nothing is uploaded to train anything.
 
 ## What works today
 
