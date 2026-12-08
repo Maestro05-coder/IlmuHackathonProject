@@ -44,4 +44,14 @@ interface PhotoRepository {
      * launch the returned [IntentSender] and then report the user's decision.
      */
     suspend fun trashPhotos(photos: List<Photo>): DeletionResult
+
+    /**
+     * Loads a downsampled, EXIF-upright ARGB thumbnail: packed
+     * `0xAARRGGBB` ints, row-major, longest edge ≤ [maxEdgePx]
+     * (default 256 — smaller hurts the dHash, bigger wastes decode
+     * time). ONE bounded decode per photo feeds both the Rust dHash
+     * (via [grayscaleBytes]) and the ML labeler. Returns `null` on
+     * decode failure.
+     */
+    suspend fun loadRgbThumbnail(photo: Photo, maxEdgePx: Int = 256): RgbThumbnail?
 }

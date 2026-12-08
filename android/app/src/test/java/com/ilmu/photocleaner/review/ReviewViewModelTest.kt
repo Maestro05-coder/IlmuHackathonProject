@@ -1,9 +1,16 @@
 package com.ilmu.photocleaner.review
 
 import com.ilmu.photocleaner.data.DeletionResult
+import com.ilmu.photocleaner.data.RgbThumbnail
 import com.ilmu.photocleaner.data.PhotoRepository
+import com.ilmu.photocleaner.data.rust.PhotoAnalyzer
+import com.ilmu.photocleaner.data.rust.RustEngine
+import com.ilmu.photocleaner.data.room.CachedClassification
+import com.ilmu.photocleaner.data.room.ClassificationCache
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
+import com.ilmu.photocleaner.domain.PhotoSignals
+import com.ilmu.photocleaner.domain.ReviewScope
 import com.ilmu.photocleaner.domain.SwipeDecision
 import com.ilmu.photocleaner.domain.SwipeDirection
 import kotlinx.coroutines.CoroutineScope
@@ -32,9 +39,9 @@ class ReviewViewModelTest {
     private var collectJob: Job? = null
 
     private val photos = listOf(
-        Photo(1L, "content://media/1", 1_000L, "one.jpg", 100L),
-        Photo(2L, "content://media/2", 2_000L, "two.jpg", 200L),
-        Photo(3L, "content://media/3", 3_000L, "three.jpg", 300L),
+        Photo(1L, "content://media/1", 1_000L, 1_000L, "one.jpg", 100L),
+        Photo(2L, "content://media/2", 2_000L, 2_000L, "two.jpg", 200L),
+        Photo(3L, "content://media/3", 3_000L, 3_000L, "three.jpg", 300L),
     )
 
     private val albums = listOf(
@@ -49,7 +56,7 @@ class ReviewViewModelTest {
             albumsResult = Result.success(albums),
             loadResult = Result.success(photos),
         )
-        viewModel = ReviewViewModel(repository)
+        viewModel = ReviewViewModel(repository, InstantAnalyzer, IdentityEngine, NoopClassificationCache, defaultDispatcher = testDispatcher)
         collectJob = CoroutineScope(testDispatcher).launch {
             viewModel.oneShots.collect { emittedOneShots += it }
         }
@@ -68,7 +75,8 @@ class ReviewViewModelTest {
     /** Grants permission and enters a review session for [album] (all photos if null). */
     private fun startSession(album: Album?) {
         grantPermissionAndLoad()
-        viewModel.onEvent(ReviewEvent.SelectAlbum(album))
+        val scope = if (album == null) ReviewScope.Gallery else ReviewScope.Album(album)
+        viewModel.onEvent(ReviewEvent.SelectScope(scope))
     }
 
     @Test
@@ -86,9 +94,11 @@ class ReviewViewModelTest {
     fun `selecting album loads its photos and navigates to review`() {
         startSession(albums[0])
         val state = viewModel.uiState.value
-        assertEquals(albums[0], state.selectedAlbum)
+        assertEquals(ReviewScope.Album(albums[0]), state.selectedScope)
         assertEquals(photos, state.photos)
-        assertEquals(10L, repository.requestedAlbumId)
+        // The album's photo load was filtered to the album (the gallery
+        // scan may also have queried with null before/after — expected).
+        assertTrue(repository.requestedAlbumIds.contains(10L))
         assertFalse(state.isLoading)
         assertTrue(emittedOneShots.contains(ReviewOneShot.NavigateToReview))
     }
@@ -97,9 +107,9 @@ class ReviewViewModelTest {
     fun `selecting all photos loads whole gallery without album filter`() {
         startSession(null)
         val state = viewModel.uiState.value
-        assertNull(state.selectedAlbum)
+        assertEquals(ReviewScope.Gallery, state.selectedScope)
         assertEquals(photos, state.photos)
-        assertNull(repository.requestedAlbumId)
+        assertTrue(repository.requestedAlbumIds.contains(null))
         assertTrue(emittedOneShots.contains(ReviewOneShot.NavigateToReview))
     }
 
@@ -223,7 +233,7 @@ class ReviewViewModelTest {
         assertEquals(0, state.currentIndex)
         assertTrue(state.keptIds.isEmpty())
         // Restart returns to the album picker, not straight into a deck.
-        assertNull(state.selectedAlbum)
+        assertNull(state.selectedScope)
         assertTrue(state.photos.isEmpty())
         assertEquals(albums, state.albums)
     }
@@ -235,12 +245,11 @@ class ReviewViewModelTest {
     ) : PhotoRepository {
         var trashed: List<Photo> = emptyList()
 
-        /** Album id of the last loadPhotos call; null = whole gallery. */
-        var requestedAlbumId: Long? = null
-            private set
+        /** Every album id passed to loadPhotos, in order; null = whole gallery. */
+        val requestedAlbumIds = mutableListOf<Long?>()
 
         override suspend fun loadPhotos(albumId: Long?): Result<List<Photo>> {
-            requestedAlbumId = albumId
+            requestedAlbumIds += albumId
             return loadResult
         }
 
@@ -250,5 +259,52 @@ class ReviewViewModelTest {
             trashed = photos
             return trashResult
         }
+
+        override suspend fun loadRgbThumbnail(photo: Photo, maxEdgePx: Int): RgbThumbnail? = null
+
+    }
+
+    /** Identity engine stub: score 0, rerank is a no-op. */
+    private object IdentityEngine : RustEngine {
+        override fun analyzeBatch(images: List<uniffi.photocleaner.FfiGrayImage>, metas: List<uniffi.photocleaner.FfiPhotoMeta>) =
+            throw UnsupportedOperationException()
+        override fun findDuplicates(hashes: List<ULong>) = emptyList<uniffi.photocleaner.FfiDuplicateGroup>()
+        override fun scorePhoto(category: uniffi.photocleaner.Category, confidence: Float, flags: uniffi.photocleaner.FfiFlags) = 0f
+        override suspend fun rerankDeck(
+            photoIds: List<ULong>,
+            embeddings: List<List<Float>>,
+            kept: List<List<Float>>,
+            deleted: List<List<Float>>,
+        ) = photoIds
+        override fun similarity(a: List<Float>, b: List<Float>) = 0f
+    }
+
+    /** Analyzer used by the pre-analysis tests: instant, error-free, empty results. */
+    private object InstantAnalyzer : PhotoAnalyzer {
+        override suspend fun analyze(
+            photos: List<Photo>,
+            onProgress: suspend (analyzed: Int, total: Int) -> Unit,
+            onPartialResults: suspend (Map<Long, PhotoSignals>) -> Unit,
+        ): Map<Long, PhotoSignals> = photos.associate { photo ->
+            photo.id to PhotoSignals(
+                photoId = photo.id,
+                hash = 0L,
+                category = com.ilmu.photocleaner.domain.Category.OTHER,
+                flags = com.ilmu.photocleaner.domain.Flags(),
+                blurScore = 0f,
+                lumaMean = 0f,
+                embedding = FloatArray(64),
+            )
+        }
+
+        override suspend fun flagDuplicates(signals: Map<Long, PhotoSignals>): Map<Long, PhotoSignals> = signals
+
+        override fun hashEmbedding(hash: Long): FloatArray = FloatArray(64)
+    }
+
+    /** Cache stub: no rows, accepts every store — persistence is covered elsewhere. */
+    private object NoopClassificationCache : ClassificationCache {
+        override suspend fun load(modelVersion: Int) = emptyMap<Long, CachedClassification>()
+        override suspend fun store(rows: List<CachedClassification>) = Unit
     }
 }

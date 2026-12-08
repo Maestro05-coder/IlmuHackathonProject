@@ -4,11 +4,14 @@ import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,6 +50,7 @@ import java.util.Date
 fun SwipeCard(
     photo: Photo,
     modifier: Modifier = Modifier,
+    badges: List<String> = emptyList(),
     onSwiped: (SwipeDirection, startX: Float, startY: Float) -> Unit,
 ) {
     var offsetX by remember(photo.id) { mutableFloatStateOf(0f) }
@@ -130,6 +134,14 @@ fun SwipeCard(
                 .align(Alignment.BottomCenter)
                 .padding(12.dp),
         )
+        if (badges.isNotEmpty()) {
+            BadgeRow(
+                badges = badges,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp),
+            )
+        }
         SwipeBadge(
             text = "KEEP",
             color = MaterialTheme.colorScheme.primary,
@@ -151,6 +163,35 @@ fun SwipeCard(
     }
 }
 
+/**
+ * Why-photo badges (Screenshot, Duplicate, Blurry, …), capped at
+ * [MAX_BADGES] so four chips never wrap over the photo on small screens.
+ */
+private const val MAX_BADGES = 3
+
+@Composable
+internal fun BadgeRow(badges: List<String>, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        badges.take(MAX_BADGES).forEach { badge ->
+            Surface(
+                shape = RectangleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 internal fun SwipeBadge(
     text: String,
@@ -162,7 +203,8 @@ internal fun SwipeBadge(
     Text(
         text = text,
         color = color,
-        fontWeight = FontWeight.Black,
+        // ExtraBold is the heaviest bundled JetBrains Mono weight.
+        fontWeight = FontWeight.ExtraBold,
         fontSize = 28.sp,
         letterSpacing = 2.sp,
         modifier = modifier
@@ -170,12 +212,12 @@ internal fun SwipeBadge(
                 this.alpha = alpha
                 rotationZ = rotation
             }
-            .border(width = 3.dp, color = color, shape = RoundedCornerShape(8.dp))
+            .border(width = 3.dp, color = color, shape = RectangleShape)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     )
 }
 
-internal val CardShape = RoundedCornerShape(24.dp)
+internal val CardShape = RectangleShape
 private const val SWIPE_FRACTION = 0.3f
 private const val DRAG_REVEAL_DISTANCE = 250f
 private const val ROTATION_DIVISOR = 25f

@@ -4,9 +4,14 @@ import android.app.RecoverableSecurityException
 import android.content.ContentUris
 import android.content.Context
 import android.content.IntentSender
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.util.Size
+import androidx.exifinterface.media.ExifInterface
 import com.ilmu.photocleaner.domain.Album
 import com.ilmu.photocleaner.domain.Photo
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +35,7 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
                     MediaStore.Images.Media.DISPLAY_NAME,
                     MediaStore.Images.Media.DATE_TAKEN,
                     MediaStore.Images.Media.DATE_ADDED,
+                    MediaStore.Images.Media.DATE_MODIFIED,
                     MediaStore.Images.Media.SIZE,
                 )
                 // WHY: filter by BUCKET_ID in the query rather than in memory —
@@ -48,6 +54,7 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
                     val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
                     val dateTakenColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
                     val dateAddedColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+                    val dateModifiedColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
                     val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
                     while (cursor.moveToNext()) {
                         val id = cursor.getLong(idColumn)
@@ -63,6 +70,8 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
                                     cursor.getLong(dateAddedColumn) * MILLIS_PER_SECOND
                                 else -> cursor.getLong(dateTakenColumn)
                             },
+                            // DATE_MODIFIED is in seconds, convert to milliseconds.
+                            dateModifiedMillis = cursor.getLong(dateModifiedColumn) * MILLIS_PER_SECOND,
                             displayName = cursor.getString(nameColumn),
                             sizeBytes = cursor.getLong(sizeColumn),
                         )
@@ -142,6 +151,119 @@ class MediaStorePhotoRepository(context: Context) : PhotoRepository {
                 deleteDirectly(uris)
             }
         }
+
+    override suspend fun loadRgbThumbnail(photo: Photo, maxEdgePx: Int): RgbThumbnail? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = Uri.parse(photo.uri)
+                val bitmap = decodeThumbnail(uri, maxEdgePx)
+                // loadThumbnail (Q+) may hand back a hardware bitmap,
+                // which getPixels cannot read — one copy makes it
+                // software (the sampled path already is).
+                val software = if (bitmap.config == Bitmap.Config.HARDWARE) {
+                    bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                        ?: throw IllegalStateException("hardware bitmap copy failed for $uri")
+                } else {
+                    bitmap
+                }
+                val w = software.width
+                val h = software.height
+                val stride = w
+                val pixels = IntArray(stride * h)
+                software.getPixels(pixels, 0, stride, 0, 0, w, h)
+                RgbThumbnail(w, h, pixels)
+            }.getOrNull()
+        }
+
+    /**
+     * The one decode step: MediaStore's OS-managed thumbnail on
+     * Android 10+, the two-pass sampled decode below that.
+     *
+     * WHY loadThumbnail (Q+): ONE provider call replaces the old
+     * three-stream dance (bounds pass, sampled decode, EXIF rotation) —
+     * on-device (Dec 2026) the old path crawled at ~4 minutes for 7% of
+     * a mid-range gallery. MediaStore serves upright, provider-cached
+     * thumbnails. The pixel provenance differs from the sampled decode,
+     * which shifts the dHash: ANY change here must bump
+     * [com.ilmu.photocleaner.data.mlkit.CategoryMappingConfig.MODEL_VERSION]
+     * in the same commit so cached rows re-derive consistently.
+     */
+    private fun decodeThumbnail(uri: Uri, maxEdgePx: Int): Bitmap =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            resolver.loadThumbnail(uri, Size(maxEdgePx, maxEdgePx), null)
+        } else {
+            decodeSampledUpright(uri, maxEdgePx)
+        }
+
+    /**
+     * Pre-Android-10 decode: bounds pass → power-of-two sampled decode →
+     * EXIF rotation. The decode parameters are FROZEN: the grayscale
+     * bytes derived from this thumbnail feed the Rust dHash, which keys
+     * the Room cache — any change to the bounds pass, the
+     * sampleSizeFor(…, maxEdgePx) call, the decodeStream,
+     * applyExifRotation or the getPixels stride changes the hash and
+     * silently invalidates every cached row (full-gallery re-analysis)
+     * unless MODEL_VERSION is bumped in the same commit.
+     */
+    private fun decodeSampledUpright(uri: Uri, maxEdgePx: Int): Bitmap {
+        // Pass 1: bounds only, to compute the sample size.
+        // WHY the decodeStream result is ignored: with inJustDecodeBounds
+        // the decoder returns null BY DESIGN — only the populated
+        // outWidth/outHeight matter. (An earlier elvis here treated that
+        // null as a failed stream-open, so EVERY readable photo degraded
+        // to the fallback signal: hash 0, no flags, no labels — every
+        // smart album counted zero.) A stream that fails to open leaves
+        // outWidth at -1, which the check below catches.
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { input ->
+            BitmapFactory.decodeStream(input, null, bounds)
+        }
+        check(bounds.outWidth > 0 && bounds.outHeight > 0) { "could not decode bounds for $uri" }
+
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, maxEdgePx)
+        }
+        val stream = resolver.openInputStream(uri)
+            ?: throw IllegalStateException("could not open $uri")
+        val bitmap = stream.use { input ->
+            BitmapFactory.decodeStream(input, null, options)
+        } ?: throw IllegalStateException("could not decode $uri")
+        return applyExifRotation(uri, bitmap)
+    }
+
+    /**
+     * Pass-2 sample size so the decoded bitmap's longest edge is at most
+     * [maxEdgePx] after the nearest power-of-two downsample.
+     */
+    private fun sampleSizeFor(width: Int, height: Int, maxEdgePx: Int): Int {
+        var sample = 1
+        var longest = maxOf(width, height)
+        while (longest / (sample * 2) >= maxEdgePx) sample *= 2
+        return sample
+    }
+
+    /** Applies the EXIF transform (rotation and/or flip) from the source stream. */
+    private fun applyExifRotation(uri: Uri, bitmap: Bitmap): Bitmap {
+        val orientation = resolver.openInputStream(uri)?.use { input ->
+            ExifInterface(input).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        } ?: ExifInterface.ORIENTATION_NORMAL
+
+        val transform = exifTransformFor(orientation)
+        if (transform.rotationDegrees == 0 && !transform.flipHorizontal && !transform.flipVertical) {
+            return bitmap
+        }
+        val matrix = Matrix().apply {
+            postRotate(transform.rotationDegrees.toFloat())
+            if (transform.flipHorizontal) postScale(-1f, 1f)
+            if (transform.flipVertical) postScale(1f, -1f)
+        }
+        return Bitmap.createBitmap(
+            bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true,
+        )
+    }
 
     /**
      * Pre-Android-11 path: delete each URI directly. On Android 10, deleting

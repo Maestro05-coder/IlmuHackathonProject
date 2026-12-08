@@ -1,20 +1,28 @@
 package com.ilmu.photocleaner.ui
 
 import android.app.Activity
+import android.content.Intent
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -23,6 +31,7 @@ import androidx.navigation.compose.rememberNavController
 import com.ilmu.photocleaner.review.ReviewEvent
 import com.ilmu.photocleaner.review.ReviewOneShot
 import com.ilmu.photocleaner.review.ReviewViewModel
+import com.ilmu.photocleaner.scan.ScanForegroundService
 import com.ilmu.photocleaner.ui.complete.SessionCompleteScreen
 import com.ilmu.photocleaner.ui.home.HomeScreen
 import com.ilmu.photocleaner.ui.permission.rememberPhotoPermissionState
@@ -53,6 +62,38 @@ fun PhotoCleanerApp() {
     // Photo permission drives loading: granted -> query MediaStore.
     LaunchedEffect(permission.granted) {
         viewModel.onEvent(ReviewEvent.PermissionsChanged(permission.granted))
+    }
+
+    // With media access granted, ask (Android 13+) for notification access
+    // so the scan's background progress notification is visible.
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(permission.granted) {
+        if (permission.granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // Background classification (gallery scan OR album analysis) drives the
+    // foreground service: keep the process alive outside the app with a live
+    // global-progress notification; tear down when idle. Starts only while
+    // the app is visible (an Android 14+ dataSync requirement); stops via
+    // stopService, which is safe from the background.
+    val classifying = uiState.isScanning || uiState.isAnalyzing
+    LaunchedEffect(classifying, uiState.scanProgress) {
+        if (classifying) {
+            val intent = Intent(ScanForegroundService.ACTION_START)
+                .setClass(context, ScanForegroundService::class.java)
+                .putExtra(ScanForegroundService.EXTRA_PROGRESS, uiState.scanProgress)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        } else {
+            context.stopService(Intent().setClass(context, ScanForegroundService::class.java))
+        }
     }
 
     val deletionApprovalLauncher = rememberLauncherForActivityResult(
@@ -94,18 +135,40 @@ fun PhotoCleanerApp() {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
-        NavHost(
-            navController = navController,
-            startDestination = Routes.HOME,
-            modifier = Modifier.padding(padding),
-        ) {
-            composable(Routes.HOME) {
-                HomeScreen(
-                    state = uiState,
-                    permission = permission,
-                    onEvent = viewModel::onEvent,
-                )
+        Column(modifier = Modifier.padding(padding)) {
+            // ONE global scan bar, visible on every screen, driven by the
+            // shared cache ÷ whole-gallery total — never resets on
+            // navigation. Shows while any background classification runs.
+            val classifying = uiState.isScanning || uiState.isAnalyzing
+            if (classifying) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Scanning your gallery… ${uiState.scanProgress}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LinearProgressIndicator(
+                        progress = { uiState.scanProgress / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
+            NavHost(
+                navController = navController,
+                startDestination = Routes.HOME,
+            ) {
+                composable(Routes.HOME) {
+                    HomeScreen(
+                        state = uiState,
+                        permission = permission,
+                        onEvent = viewModel::onEvent,
+                    )
+                }
             composable(Routes.REVIEW) {
                 ReviewScreen(
                     state = uiState,
@@ -122,6 +185,7 @@ fun PhotoCleanerApp() {
                         navController.popBackStack(Routes.HOME, inclusive = false)
                     },
                 )
+            }
             }
         }
     }

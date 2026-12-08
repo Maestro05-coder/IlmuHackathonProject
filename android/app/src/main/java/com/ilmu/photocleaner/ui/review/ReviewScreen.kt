@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -136,11 +136,12 @@ fun ReviewScreen(
         ) {
             when {
                 state.isLoading -> CenteredLoading()
-                state.error != null -> ErrorPanel(
-                    message = state.error,
-                    onRetry = { onEvent(ReviewEvent.ReloadPhotos) },
+                state.isAnalyzing && state.photos.isEmpty() -> AnalyzingOverlay(
+                    progressPercent = state.analysisProgress,
                 )
-
+                // WHY before error: if photos loaded but classification failed,
+                // the user still reviews the unclassified deck (plan contract),
+                // with the error surfaced by a snackbar — not stuck on retry.
                 state.isDeckEmpty -> DeckFinishedPanel(
                     markedForDeletion = state.deletedIds.size,
                     canUndo = state.canUndo,
@@ -149,10 +150,17 @@ fun ReviewScreen(
                     onFinish = { onEvent(ReviewEvent.FinishReview) },
                 )
 
-                else -> CardStack(
+                state.photos.isNotEmpty() -> CardStack(
                     state = state,
                     onSwiped = { direction -> onEvent(ReviewEvent.Swipe(direction)) },
                 )
+
+                state.error != null -> ErrorPanel(
+                    message = state.error,
+                    onRetry = { onEvent(ReviewEvent.ReloadPhotos) },
+                )
+
+                else -> CenteredLoading()
             }
         }
 
@@ -199,6 +207,24 @@ fun ReviewScreen(
 private fun CenteredLoading() {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator()
+    }
+}
+
+/** Shown while the Rust pipeline classifies the album, before the deck appears. */
+@Composable
+private fun AnalyzingOverlay(progressPercent: Int) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        CircularProgressIndicator()
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "Classifying photos… $progressPercent%",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -281,6 +307,7 @@ private fun CardStack(state: ReviewUiState, onSwiped: (SwipeDirection) -> Unit) 
         }
         SwipeCard(
             photo = current,
+            badges = state.signals[current.id]?.badges().orEmpty(),
             modifier = Modifier.fillMaxSize(),
             onSwiped = { direction, startX, startY ->
                 outgoing = OutgoingSwipe(current, direction, startX, startY)
@@ -367,7 +394,7 @@ private fun StackedCard(photo: Photo, scale: Float) {
                 scaleY = scale
                 alpha = 0.5f
             }
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RectangleShape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
         AsyncImage(

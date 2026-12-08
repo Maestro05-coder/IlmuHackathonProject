@@ -2,6 +2,7 @@ package com.ilmu.photocleaner.review
 
 import android.content.IntentSender
 import com.ilmu.photocleaner.domain.Album
+import com.ilmu.photocleaner.domain.ReviewScope
 import com.ilmu.photocleaner.domain.SwipeDirection
 
 /** Intent dispatched by the UI, handled by [ReviewViewModel.onEvent]. */
@@ -13,10 +14,10 @@ sealed interface ReviewEvent {
     data object ReloadPhotos : ReviewEvent
 
     /**
-     * The user picked an album (or the whole gallery with `null`) on the home
-     * screen; load its photos and start a review session for it.
+     * The user picked an album, a flag smart album, or the whole gallery (`null`)
+     * on the home screen; load its photos and start a review session for it.
      */
-    data class SelectAlbum(val album: Album?) : ReviewEvent
+    data class SelectScope(val scope: ReviewScope?) : ReviewEvent
 
     /** The user swiped the current card. */
     data class Swipe(val direction: SwipeDirection) : ReviewEvent

@@ -4,8 +4,11 @@ Kotlin + Jetpack Compose implementation of the core review loop: the app reads t
 phone's photo gallery via MediaStore and presents photos one at a time —
 swipe **left to delete**, **right to keep**. Marked photos are only deleted
 after the user confirms "Apply deletions", and deletion is trash-first
-(recoverable from the system gallery app). No ML yet — this is the UI/flow
-foundation for the classifier and personalization layers described in the
+(recoverable from the system gallery app). A Rust core (UniFFI) already
+provides on-device analysis — duplicates, blur/darkness flags, junk-first
+deck ordering, and swipe-based reranking — running as a whole-gallery
+background scan with a global progress bar. No ML categories yet — those
+are the next phases of the smart-albums design in the
 [top-level README](../README.md).
 
 ## Features (current)
@@ -14,6 +17,12 @@ foundation for the classifier and personalization layers described in the
   Screenshots, …) or review the whole gallery, straight from the home screen.
 - **Swipe review loop** — Tinder-style card stack: left = delete, right = keep,
   with progress ("123 / 400") and undo.
+- **Background scan** — the whole gallery classifies in the background
+  (Rust core): one global progress bar on every screen, a live notification
+  when the app is backgrounded, results cached so entering albums is
+  instant and pausing never loses progress.
+- **Quality badges** — duplicate / near-duplicate / blurry / too dark /
+  too bright per photo, feeding a junk-first deck order.
 - **Safe deletion** — swipes only *mark* photos; deletion happens once, on
   "Apply", via `MediaStore.createTrashRequest()` so everything stays
   recoverable. On Android 9 and below it falls back to
@@ -25,11 +34,14 @@ foundation for the classifier and personalization layers described in the
 
 ```
 app/src/main/java/com/ilmu/photocleaner/
-  domain/     Pure models: Photo, Album, SwipeDirection, SwipeDecision
-  review/     ReviewViewModel + UiState + events (MVVM, UDF)
+  domain/     Pure models: Photo, Album, Category, Flags, PhotoSignals
+  review/     ReviewViewModel + UiState + events (MVVM, UDF; scan orchestration)
+  scan/       ScanForegroundService (background-scan notification + keep-alive)
   data/       PhotoRepository + MediaStorePhotoRepository (albums, photos, trash)
+  data/rust/  RustPhotoAnalyzer + RustEngine + UniFFI bridge wrappers
   ui/         Compose screens: home (permission gate + album picker) /
               review (swipe cards) / summary (session complete)
+  uniffi/     Generated UniFFI bindings (committed; never hand-edit)
 ```
 
 ## Build & run
