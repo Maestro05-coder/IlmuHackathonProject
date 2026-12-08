@@ -6,6 +6,16 @@ A privacy-first Android app that turns cleaning your camera roll into a
 Tinder-style swipe session: **left to delete, right to keep**, with an
 on-device analysis engine that puts the junk in front of you first.
 
+## Download
+
+**[⬇ PhotoSweep.apk — direct download](https://github.com/Maestro05-coder/IlmuHackathonProject/releases/download/v1.0/PhotoSweep.apk)**
+
+Install on any Android 8+ phone: tap the link, open the downloaded file,
+and allow "install unknown apps" when prompted. No account, no cloud —
+every photo stays on your device. See the
+[v1.0 release notes](https://github.com/Maestro05-coder/IlmuHackathonProject/releases/tag/v1.0)
+for what's inside.
+
 ## The problem
 
 Camera rolls accrete. Blurry shots that looked fine in the viewfinder. Three
