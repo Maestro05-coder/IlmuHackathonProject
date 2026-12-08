@@ -12,6 +12,10 @@ NDK="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1)"
 TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
 export PATH="$HOME/.cargo/bin:$PATH"
+# WHY rustup target add: idempotent no-op where targets exist; CI runners
+# ship cargo without the Android targets, and a missing target fails the
+# cross-compile with E0463 ("can't find crate for `std`").
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TOOLCHAIN/aarch64-linux-android26-clang"
 export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$TOOLCHAIN/armv7a-linux-androideabi26-clang"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$TOOLCHAIN/x86_64-linux-android26-clang"
