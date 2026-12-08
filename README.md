@@ -16,6 +16,8 @@ every photo stays on your device. See the
 [v1.0 release notes](https://github.com/Maestro05-coder/IlmuHackathonProject/releases/tag/v1.0)
 for what's inside.
 
+**[📄 Proof of users](https://docs.google.com/document/d/1ORvhg5311zy02Wjg_yvWoXfsrGsOBApCTIX5CruC74o/edit?usp=sharing)** — feedback and results from real users trying PhotoSweep.
+
 ## The problem
 
 Camera rolls accrete. Blurry shots that looked fine in the viewfinder. Three
